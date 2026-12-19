@@ -6,7 +6,6 @@ import * as paymentController from '../controllers/payment.controller.js';
 
 const router = Router();
 
-router.post('/verify-stripe-session', catchAsync(orderController.verifyStripeSession));
 router.post('/stripe/webhook', catchAsync(paymentController.stripeWebhook));
 router.post('/sslcommerz/ipn', catchAsync(paymentController.sslCommerzIpn));
 router.all('/success/:orderId', catchAsync(orderController.paymentSuccess));
@@ -17,6 +16,7 @@ router.all('/cancel/:orderId', catchAsync(orderController.paymentCancel));
 router.all('/cancel', catchAsync(orderController.paymentCancel));
 
 router.use(authenticate, requireActiveUser);
+router.post('/verify-stripe-session', catchAsync(orderController.verifyStripeSession));
 router.get('/transactions', catchAsync(orderController.listTransactions));
 
 export default router;

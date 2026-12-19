@@ -36,6 +36,7 @@ describe('GreenBasket backend', () => {
       ['get', '/api/v1/orders'],
       ['get', '/api/v1/dashboard/customer'],
       ['post', '/api/v1/ai/ask'],
+      ['post', '/api/v1/payments/verify-stripe-session'],
     ] as const;
     for (const [method, path] of endpoints) {
       const response = await request(app)[method](path).send({});
@@ -59,6 +60,7 @@ describe('GreenBasket backend', () => {
 
   it('validates core request schemas', () => {
     expect(registerSchema.safeParse({ body: { name: 'Buyer', email: 'buyer@example.com', password: 'strongpass' } }).success).toBe(true);
+    expect(registerSchema.safeParse({ body: { name: 'Manager', email: 'manager@example.com', password: 'strongpass', role: 'store_manager' } }).success).toBe(false);
     expect(createProductSchema.safeParse({
       body: {
         storeId: '507f1f77bcf86cd799439011',

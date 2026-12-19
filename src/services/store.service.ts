@@ -1,12 +1,12 @@
 import { AppError } from '../errors/AppError.js';
 import { ROLES, type Role } from '../constants/index.js';
-import { Store, type StoreDocument } from '../models/Store.js';
+import { Store } from '../models/Store.js';
 import { User } from '../models/User.js';
 import { getPagination, getSort, type PaginationOptions } from '../utils/pagination.js';
 import { createSlug, uniqueSlug } from '../utils/slug.js';
 import type { UploadedAsset } from '../utils/cloudinary.js';
 import { deleteImage } from '../utils/cloudinary.js';
-import { toPlain, toPlainArray } from '../utils/toPlain.js';
+import { toPlain, toPlainArray, toPlainLean } from '../utils/toPlain.js';
 
 interface StoreInput {
   name: string;
@@ -73,7 +73,7 @@ export async function listStores(
 export async function getStoreById(storeId: string): Promise<Record<string, unknown>> {
   const store = await Store.findById(storeId).lean();
   if (!store) throw AppError.notFound('Store not found', 'STORE_NOT_FOUND');
-  return toPlain(store as unknown as StoreDocument);
+  return toPlainLean(store);
 }
 
 export async function updateStore(
@@ -82,7 +82,7 @@ export async function updateStore(
   userId: string,
   input: Partial<StoreInput>,
 ): Promise<Record<string, unknown>> {
-  const store: StoreDocument | null = await Store.findById(storeId);
+  const store = await Store.findById(storeId);
   if (!store) throw AppError.notFound('Store not found', 'STORE_NOT_FOUND');
   assertManagerAccess(role, userId, store.managerId.toString());
 

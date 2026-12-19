@@ -8,7 +8,7 @@ export const registerSchema = z.object({
     email: z.email().toLowerCase().trim(),
     password: z.string().min(8).max(128),
     phone: z.string().trim().min(7).max(20).optional(),
-    role: z.enum([ROLES.CUSTOMER, ROLES.STORE_MANAGER]).optional(),
+    role: z.literal(ROLES.CUSTOMER).optional(),
   }),
 });
 

@@ -96,7 +96,6 @@ export async function verifyStripeSession(req: Request, res: Response): Promise<
 
 export async function paymentSuccess(req: Request, res: Response): Promise<void> {
   const payload = callbackPayload(req);
-  const orderId = String(req.params.orderId ?? payload.orderId ?? payload.tran_id ?? '');
 
   if (payload.session_id) {
     const data = await paymentService.verifyStripeCheckout(payload.session_id);
@@ -104,39 +103,52 @@ export async function paymentSuccess(req: Request, res: Response): Promise<void>
     return;
   }
 
-  if (payload.verify_key) {
-    if (!verifySslCommerzIpn(payload)) throw AppError.unauthorized('Invalid IPN verification key', 'INVALID_IPN');
-    if (payload.status !== 'VALID') throw AppError.badRequest('SSLCommerz did not report a successful payment', 'PAYMENT_NOT_VERIFIED');
-    const data = await paymentService.markPayment(orderId, PAYMENT_STATUS.PAID, {
-      providerTransactionId: payload.bank_tran_id ?? payload.tran_id,
-      rawPayload: payload,
-    });
+  if (payload.verify_sign) {
+    const data = await paymentService.verifySslCommerzPayment(payload);
     sendResponse(res, { statusCode: 200, message: 'Payment verified by SSLCommerz', data });
     return;
   }
 
-  throw AppError.badRequest('Payment success callbacks require a session_id or verified IPN payload', 'UNVERIFIED_CALLBACK');
+  throw AppError.badRequest('Payment success callbacks require a Stripe session or a verified SSLCommerz payload', 'UNVERIFIED_CALLBACK');
+}
+
+async function recordProviderStatus(
+  req: Request,
+  res: Response,
+  status: typeof PAYMENT_STATUS.FAILED | typeof PAYMENT_STATUS.CANCELLED,
+  message: string,
+): Promise<void> {
+  const payload = callbackPayload(req);
+  let data: Record<string, unknown>;
+
+  if (payload.session_id) {
+    data = await paymentService.verifyStripeUnpaidSession(payload.session_id, status);
+  } else if (payload.verify_sign) {
+    if (!verifySslCommerzIpn(payload)) {
+      throw AppError.unauthorized('Invalid SSLCommerz verification signature', 'INVALID_IPN');
+    }
+    if (status === PAYMENT_STATUS.FAILED && payload.status === 'VALID') {
+      data = await paymentService.verifySslCommerzPayment(payload);
+      sendResponse(res, { statusCode: 200, message: 'Payment verified by SSLCommerz', data });
+      return;
+    }
+    const orderId = payload.tran_id;
+    if (!orderId) throw AppError.badRequest('Missing transaction id', 'MISSING_TRAN_ID');
+    data = await paymentService.markPayment(orderId, status, {
+      providerTransactionId: payload.bank_tran_id ?? payload.tran_id,
+      rawPayload: payload,
+    });
+  } else {
+    throw AppError.badRequest('Payment status callbacks require a Stripe session or a verified SSLCommerz payload', 'UNVERIFIED_CALLBACK');
+  }
+
+  sendResponse(res, { statusCode: 200, message, data });
 }
 
 export async function paymentFail(req: Request, res: Response): Promise<void> {
-  const payload = callbackPayload(req);
-  const orderId = String(req.params.orderId ?? payload.orderId ?? payload.tran_id ?? '');
-  if (payload.verify_key && !verifySslCommerzIpn(payload)) {
-    throw AppError.unauthorized('Invalid IPN verification key', 'INVALID_IPN');
-  }
-  const data = await paymentService.markPayment(orderId, PAYMENT_STATUS.FAILED, {
-    providerTransactionId: payload.bank_tran_id ?? payload.tran_id,
-    rawPayload: payload,
-  });
-  sendResponse(res, { statusCode: 200, message: 'Payment failure recorded', data });
+  await recordProviderStatus(req, res, PAYMENT_STATUS.FAILED, 'Payment failure recorded');
 }
 
 export async function paymentCancel(req: Request, res: Response): Promise<void> {
-  const payload = callbackPayload(req);
-  const orderId = String(req.params.orderId ?? payload.orderId ?? payload.tran_id ?? '');
-  const data = await paymentService.markPayment(orderId, PAYMENT_STATUS.CANCELLED, {
-    providerTransactionId: payload.bank_tran_id ?? payload.tran_id,
-    rawPayload: payload,
-  });
-  sendResponse(res, { statusCode: 200, message: 'Payment cancellation recorded', data });
+  await recordProviderStatus(req, res, PAYMENT_STATUS.CANCELLED, 'Payment cancellation recorded');
 }

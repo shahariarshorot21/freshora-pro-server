@@ -1,13 +1,31 @@
 import { AppError } from '../errors/AppError.js';
-import { ORDER_STATUS, PAYMENT_PROVIDERS, PAYMENT_STATUS } from '../constants/index.js';
+import { ORDER_STATUS, PAYMENT_STATUS, type PaymentStatus } from '../constants/index.js';
 import { Order } from '../models/Order.js';
+import { Product } from '../models/Product.js';
 import { Transaction } from '../models/Transaction.js';
-import { retrieveStripeSession } from '../utils/payment.js';
-import { toPlain } from '../utils/toPlain.js';
+import env from '../config/env.js';
+import {
+  retrieveStripeSession,
+  validateSslCommerzTransaction,
+  verifySslCommerzIpn,
+} from '../utils/payment.js';
+import { withTransaction } from '../utils/transaction.js';
+import { toPlain, toPlainLeanArray } from '../utils/toPlain.js';
+import { asPlainRecord, type PlainRecord } from '../utils/plain.js';
+
+const NON_RELEASABLE_STATUSES: PaymentStatus[] = [PAYMENT_STATUS.PAID, PAYMENT_STATUS.REFUNDED];
+const CANCELLABLE_ORDER_STATUSES = [ORDER_STATUS.PENDING, ORDER_STATUS.CONFIRMED, ORDER_STATUS.PREPARING];
+
+function orderIdFromMetadata(metadata: unknown): string {
+  const orderId = typeof metadata === 'object' && metadata !== null
+    ? asPlainRecord(metadata).orderId
+    : undefined;
+  return typeof orderId === 'string' && /^[a-fA-F0-9]{24}$/.test(orderId) ? orderId : '';
+}
 
 export async function markPayment(
   orderId: string,
-  status: string,
+  status: PaymentStatus,
   details: { providerTransactionId?: string; paymentIntentId?: string; checkoutSessionId?: string; rawPayload?: Record<string, unknown> },
 ): Promise<Record<string, unknown>> {
   const order = await Order.findById(orderId);
@@ -16,44 +34,141 @@ export async function markPayment(
     throw AppError.conflict('Paid order cannot change payment state', 'PAID_ORDER_LOCKED');
   }
 
-  order.paymentStatus = status;
-  if (details.checkoutSessionId) order.checkoutSessionId = details.checkoutSessionId;
-  if (details.providerTransactionId) order.paymentReference = details.providerTransactionId;
-  if (status === PAYMENT_STATUS.PAID && order.status === ORDER_STATUS.PENDING) order.status = ORDER_STATUS.CONFIRMED;
-  if (status === PAYMENT_STATUS.CANCELLED && order.status === ORDER_STATUS.PENDING) {
-    order.status = ORDER_STATUS.CANCELLED;
-    order.cancelledAt = new Date();
-  }
-  await order.save();
+  const shouldReleaseReservation = !NON_RELEASABLE_STATUSES.includes(status)
+    && order.paymentStatus !== PAYMENT_STATUS.PAID
+    && order.paymentStatus !== status
+    && order.status !== ORDER_STATUS.CANCELLED;
 
-  const setFields: Record<string, unknown> = { status, ...details };
+  await withTransaction(async (session) => {
+    if (shouldReleaseReservation) {
+      for (const item of order.items) {
+        await Product.updateOne(
+          { _id: item.productId },
+          { $inc: { reservedStock: -item.quantity } },
+          { session },
+        );
+      }
+    }
+
+    order.paymentStatus = status;
+    if (details.checkoutSessionId) order.checkoutSessionId = details.checkoutSessionId;
+    if (details.providerTransactionId) order.paymentReference = details.providerTransactionId;
+    if (status === PAYMENT_STATUS.PAID && order.status === ORDER_STATUS.PENDING) {
+      order.status = ORDER_STATUS.CONFIRMED;
+    }
+    if ((status === PAYMENT_STATUS.CANCELLED || status === PAYMENT_STATUS.FAILED)
+      && CANCELLABLE_ORDER_STATUSES.includes(order.status as typeof CANCELLABLE_ORDER_STATUSES[number])) {
+      order.status = ORDER_STATUS.CANCELLED;
+      order.cancelledAt = new Date();
+    }
+    await order.save({ session });
+  });
+
+  const setFields: PlainRecord = {
+    status,
+    ...details,
+    userId: order.userId,
+    orderId: order._id,
+    amount: order.total,
+    currency: order.currency,
+    provider: order.paymentProvider ?? 'unknown',
+  };
   if (status === PAYMENT_STATUS.PAID) setFields.verifiedAt = new Date();
-  const update = { $set: setFields };
   await Transaction.updateOne(
-    { orderId: order._id, ...(details.providerTransactionId ? { providerTransactionId: details.providerTransactionId } : {}), ...(details.checkoutSessionId ? { checkoutSessionId: details.checkoutSessionId } : {}) },
-    update,
-    { upsert: true },
+    { orderId: order._id, provider: order.paymentProvider ?? 'unknown' },
+    { $set: setFields },
+    { upsert: true, runValidators: true },
   );
-  return toPlain(order as never);
+  return toPlain(order);
 }
 
 export async function verifyStripeCheckout(sessionId: string): Promise<Record<string, unknown>> {
   const session = await retrieveStripeSession(sessionId);
-  const orderId = String(session.metadata?.orderId ?? '');
-  if (!/^[a-fA-F0-9]{24}$/.test(orderId)) throw AppError.badRequest('Invalid session metadata', 'INVALID_SESSION');
+  const orderId = orderIdFromMetadata(session.metadata);
+  if (!orderId) throw AppError.badRequest('Invalid session metadata', 'INVALID_SESSION');
+
   const order = await Order.findById(orderId);
   if (!order) throw AppError.notFound('Order not found', 'ORDER_NOT_FOUND');
-  if (session.payment_status !== 'paid' || session.amount_total !== Math.round(order.total * 100) || session.currency !== 'bdt') {
+  if (session.status !== 'complete'
+    || session.payment_status !== 'paid'
+    || session.amount_total !== Math.round(order.total * 100)
+    || session.currency !== order.currency.toLowerCase()) {
     throw AppError.badRequest('Payment verification failed', 'PAYMENT_NOT_VERIFIED');
   }
+
   return markPayment(orderId, PAYMENT_STATUS.PAID, {
     checkoutSessionId: session.id,
     paymentIntentId: typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id,
     providerTransactionId: session.id,
-    rawPayload: { payment_status: session.payment_status, amount_total: session.amount_total, currency: session.currency },
+    rawPayload: { status: session.status, payment_status: session.payment_status, amount_total: session.amount_total, currency: session.currency },
+  });
+}
+
+export async function verifyStripeUnpaidSession(
+  sessionId: string,
+  status: typeof PAYMENT_STATUS.FAILED | typeof PAYMENT_STATUS.CANCELLED,
+): Promise<Record<string, unknown>> {
+  const session = await retrieveStripeSession(sessionId);
+  const orderId = orderIdFromMetadata(session.metadata);
+  if (!orderId) throw AppError.badRequest('Invalid session metadata', 'INVALID_SESSION');
+
+  const order = await Order.findById(orderId);
+  if (!order) throw AppError.notFound('Order not found', 'ORDER_NOT_FOUND');
+  if (session.payment_status === 'paid') {
+    throw AppError.conflict('This session was already paid; use success verification', 'PAYMENT_ALREADY_PAID');
+  }
+  if ((session.amount_total !== null && session.amount_total !== undefined
+      && session.amount_total !== Math.round(order.total * 100))
+    || (session.currency !== null && session.currency !== undefined
+      && session.currency !== order.currency.toLowerCase())) {
+    throw AppError.badRequest('Payment verification failed', 'PAYMENT_NOT_VERIFIED');
+  }
+
+  return markPayment(orderId, status, {
+    checkoutSessionId: session.id,
+    providerTransactionId: session.id,
+    rawPayload: { status: session.status, payment_status: session.payment_status },
+  });
+}
+
+export async function verifySslCommerzPayment(payload: Record<string, string>): Promise<Record<string, unknown>> {
+  if (!verifySslCommerzIpn(payload)) {
+    throw AppError.unauthorized('Invalid SSLCommerz verification signature', 'INVALID_IPN');
+  }
+  const orderId = payload.tran_id;
+  if (!orderId) throw AppError.badRequest('Missing transaction id', 'MISSING_TRAN_ID');
+
+  const order = await Order.findById(orderId);
+  if (!order) throw AppError.notFound('Order not found', 'ORDER_NOT_FOUND');
+  if (order.paymentProvider !== 'sslcommerz') {
+    throw AppError.badRequest('Order was not created with SSLCommerz', 'PAYMENT_PROVIDER_MISMATCH');
+  }
+
+  const validation = await validateSslCommerzTransaction(payload);
+  const validationStatus = typeof validation.status === 'string' ? validation.status : '';
+  const validationTranId = typeof validation.tran_id === 'string' ? validation.tran_id : '';
+  const validationCurrency = typeof validation.currency === 'string' ? validation.currency : '';
+  const validationAmount = Number(validation.amount);
+  if (!['VALID', 'VALIDATED'].includes(validationStatus)
+    || validationTranId !== orderId
+    || validationAmount !== order.total
+    || validationCurrency !== order.currency) {
+    throw AppError.badRequest('SSLCommerz transaction validation failed', 'PAYMENT_NOT_VERIFIED');
+  }
+
+  return markPayment(orderId, PAYMENT_STATUS.PAID, {
+    providerTransactionId: typeof validation.bank_tran_id === 'string' ? validation.bank_tran_id : payload.bank_tran_id,
+    rawPayload: validation,
   });
 }
 
 export async function listTransactions(userId: string): Promise<Record<string, unknown>[]> {
-  return Transaction.find({ userId }).sort({ createdAt: -1 }).lean() as unknown as Record<string, unknown>[];
+  return toPlainLeanArray(await Transaction.find({ userId }).sort({ createdAt: -1 }).lean());
+}
+
+export function configuredPaymentProviders(): string[] {
+  const providers: string[] = [];
+  if (env.stripeConfigured) providers.push('stripe');
+  if (env.sslCommerzConfigured) providers.push('sslcommerz');
+  return providers;
 }

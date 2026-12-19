@@ -15,7 +15,7 @@ cp .env.example .env
 npm run dev
 ```
 
-Required environment variables: `DATABASE_URL`, `JWT_ACCESS_SECRET` (16+ chars). For full functionality also configure `GOOGLE_CLIENT_ID`, Cloudinary keys, a payment provider, and `GEMINI_API_KEY`. See `.env.example`.
+Required environment variables: `DATABASE_URL`, `JWT_ACCESS_SECRET` (16+ chars). Set `SERVER_URL` to the public backend origin so provider callbacks point to the API. For full functionality also configure `GOOGLE_CLIENT_ID`, Cloudinary keys, a payment provider, and `GEMINI_API_KEY`. See `.env.example`.
 
 ## Scripts
 
@@ -65,7 +65,7 @@ Base URL: `/api/v1`
 | GET | `/products` | Search/filter/sort/paginate products |
 | GET | `/products/:productId` | Product details |
 | POST | `/payments/stripe/webhook` | Stripe webhook (signature verified) |
-| POST | `/payments/sslcommerz/ipn` | SSLCommerz IPN (verification key checked) |
+| POST | `/payments/sslcommerz/ipn` | SSLCommerz IPN (signature and validation API checked) |
 | ALL | `/payments/success[/:orderId]` | Payment success callback |
 | ALL | `/payments/fail[/:orderId]` | Payment fail callback |
 | ALL | `/payments/cancel[/:orderId]` | Payment cancel callback |
@@ -124,7 +124,7 @@ All requests and responses use JSON. Successful responses follow `{ success, sta
 - Roles: `customer`, `store_manager`, `admin`. Managers can only mutate their own stores/products/orders.
 - Customers can only read their own profile, cart, orders, addresses, and transactions.
 - MongoDB transactions plus `stock`/`reservedStock` prevent overselling; reservations are released on cancellation and consumed on delivery.
-- Payment success is verified by Stripe webhook signature or explicit checkout-session retrieval with amount/currency checks; SSLCommerz IPN uses a verification key. The success callback rejects unverified payloads.
+- Payment success is verified by Stripe webhook signature plus server-side session retrieval with amount/currency/status checks, or by SSLCommerz `verify_key`/`verify_sign` validation plus the transaction validation API. Public success/fail/cancel callbacks reject unverified payloads.
 - Secrets are read only from environment variables; `.env` is gitignored.
 
 ## External integrations without credentials
@@ -146,10 +146,10 @@ docker build -t greenbasket-server .
 docker run --env-file .env -p 9000:9000 greenbasket-server
 ```
 
-Use a MongoDB Atlas replica set for transaction support, terminate TLS at a reverse proxy, set `NODE_ENV=production`, configure `CLIENT_URL`, and register the Stripe webhook URL `/api/v1/payments/stripe/webhook`.
+Use a MongoDB Atlas replica set for transaction support, terminate TLS at a reverse proxy, set `NODE_ENV=production`, configure `CLIENT_URL` and `SERVER_URL`, and register the Stripe webhook URL `/api/v1/payments/stripe/webhook`. Configure the SSLCommerz IPN URL as `${SERVER_URL}/api/v1/payments/sslcommerz/ipn`.
 
 ## Verification
 
 - `npm run build` — passes
-- `npm test` — 8 tests passing
+- `npm test` — 10 tests passing
 - Public routes and protected-route enforcement are covered by the Vitest suite.

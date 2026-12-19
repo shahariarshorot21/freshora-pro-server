@@ -1,12 +1,12 @@
 import { AppError } from '../errors/AppError.js';
 import { ROLES, type Role } from '../constants/index.js';
 import { Category } from '../models/Category.js';
-import { Product, type ProductDocument } from '../models/Product.js';
+import { Product } from '../models/Product.js';
 import { Store } from '../models/Store.js';
 import { getPagination, getSort, type PaginationOptions } from '../utils/pagination.js';
 import { createSlug } from '../utils/slug.js';
 import { deleteImages, type UploadedAsset } from '../utils/cloudinary.js';
-import { toPlain, toPlainArray } from '../utils/toPlain.js';
+import { toPlain, toPlainArray, toPlainLean } from '../utils/toPlain.js';
 
 export interface ProductInput {
   storeId: string;
@@ -49,8 +49,9 @@ async function ensureReferences(storeId: string, categoryId: string): Promise<vo
 
 export async function createProduct(input: ProductInput, role: Role, userId: string): Promise<Record<string, unknown>> {
   await ensureReferences(input.storeId, input.categoryId);
-  const store = await Store.findById(input.storeId).lean();
-  assertOwner(role, userId, (store as { managerId: { toString(): string } }).managerId.toString());
+  const store = await Store.findById(input.storeId);
+  if (!store) throw AppError.notFound('Store not found', 'STORE_NOT_FOUND');
+  assertOwner(role, userId, store.managerId.toString());
 
   const slug = createSlug(input.slug ?? input.name);
   if (await Product.exists({ storeId: input.storeId, slug })) throw AppError.conflict('Product slug exists in this store', 'PRODUCT_SLUG_EXISTS');
@@ -97,14 +98,15 @@ export async function listProducts(query: ProductQuery): Promise<{
 export async function getProduct(productId: string): Promise<Record<string, unknown>> {
   const product = await Product.findById(productId).lean();
   if (!product) throw AppError.notFound('Product not found', 'PRODUCT_NOT_FOUND');
-  return toPlain(product as unknown as ProductDocument);
+  return toPlainLean(product);
 }
 
 export async function updateProduct(productId: string, input: Partial<ProductInput>, role: Role, userId: string): Promise<Record<string, unknown>> {
   const product = await Product.findById(productId);
   if (!product) throw AppError.notFound('Product not found', 'PRODUCT_NOT_FOUND');
-  const store = await Store.findById(product.storeId).lean();
-  assertOwner(role, userId, (store as { managerId: { toString(): string } }).managerId.toString());
+  const store = await Store.findById(product.storeId);
+  if (!store) throw AppError.notFound('Store not found', 'STORE_NOT_FOUND');
+  assertOwner(role, userId, store.managerId.toString());
 
   if (input.categoryId && !await Category.exists({ _id: input.categoryId })) {
     throw AppError.notFound('Category not found', 'CATEGORY_NOT_FOUND');
@@ -128,8 +130,9 @@ export async function updateProduct(productId: string, input: Partial<ProductInp
 export async function deleteProduct(productId: string, role: Role, userId: string): Promise<void> {
   const product = await Product.findById(productId);
   if (!product) throw AppError.notFound('Product not found', 'PRODUCT_NOT_FOUND');
-  const store = await Store.findById(product.storeId).lean();
-  assertOwner(role, userId, (store as { managerId: { toString(): string } }).managerId.toString());
+  const store = await Store.findById(product.storeId);
+  if (!store) throw AppError.notFound('Store not found', 'STORE_NOT_FOUND');
+  assertOwner(role, userId, store.managerId.toString());
   await deleteImages(product.images.map((image) => image.publicId));
   await product.deleteOne();
 }
@@ -137,8 +140,9 @@ export async function deleteProduct(productId: string, role: Role, userId: strin
 export async function attachProductImages(productId: string, assets: UploadedAsset[], role: Role, userId: string): Promise<Record<string, unknown>> {
   const product = await Product.findById(productId);
   if (!product) throw AppError.notFound('Product not found', 'PRODUCT_NOT_FOUND');
-  const store = await Store.findById(product.storeId).lean();
-  assertOwner(role, userId, (store as { managerId: { toString(): string } }).managerId.toString());
+  const store = await Store.findById(product.storeId);
+  if (!store) throw AppError.notFound('Store not found', 'STORE_NOT_FOUND');
+  assertOwner(role, userId, store.managerId.toString());
   product.images.push(...assets.map((asset) => ({ url: asset.url, publicId: asset.publicId })));
   await product.save();
   return toPlain(product);

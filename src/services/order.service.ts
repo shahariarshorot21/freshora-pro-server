@@ -1,3 +1,4 @@
+import type { ClientSession } from 'mongoose';
 import { AppError } from '../errors/AppError.js';
 import {
   ACTIVE_ORDER_STATUSES,
@@ -15,6 +16,7 @@ import { Transaction } from '../models/Transaction.js';
 import { getPagination, type PaginationOptions } from '../utils/pagination.js';
 import { withTransaction } from '../utils/transaction.js';
 import { toPlain, toPlainArray } from '../utils/toPlain.js';
+import { asPlainRecord } from '../utils/plain.js';
 import { randomOrderNumber } from '../utils/slug.js';
 import { getPaymentProvider, initiatePayment } from '../utils/payment.js';
 import * as cartService from './cart.service.js';
@@ -27,8 +29,21 @@ interface CheckoutInput {
   paymentProvider: PaymentProvider;
 }
 
+async function releaseOrderReservation(order: OrderDocument, session: ClientSession): Promise<void> {
+  for (const item of order.items) {
+    await Product.updateOne(
+      { _id: item.productId },
+      { $inc: { reservedStock: -item.quantity } },
+      { session },
+    );
+  }
+}
+
 export async function checkout(userId: string, input: CheckoutInput): Promise<{ order: Record<string, unknown>; checkoutUrl: string; transaction: Record<string, unknown> }> {
   const provider = getPaymentProvider(input.paymentProvider);
+  const delivery = asPlainRecord(input.deliveryAddress);
+  const contactPhone = input.contactPhone ?? (typeof delivery.phone === 'string' ? delivery.phone : '');
+  if (!contactPhone) throw AppError.badRequest('Delivery contact phone is required', 'CONTACT_PHONE_REQUIRED');
   const cart = await Cart.findOne({ userId });
   if (!cart || !cart.items.length) throw AppError.badRequest('Cart is empty', 'EMPTY_CART');
 
@@ -59,8 +74,8 @@ export async function checkout(userId: string, input: CheckoutInput): Promise<{ 
           quantity: item.quantity,
           lineTotal: item.lineTotal,
         })),
-        deliveryAddress: input.deliveryAddress,
-        contactPhone: input.contactPhone ?? String(input.deliveryAddress.phone ?? ''),
+        deliveryAddress: delivery,
+        contactPhone,
         note: input.note,
         subtotal: cart.subtotal,
         deliveryFee: cart.deliveryFee,
@@ -71,11 +86,25 @@ export async function checkout(userId: string, input: CheckoutInput): Promise<{ 
       }],
       { session },
     );
-    await cartService.clearCart(userId);
+    await cartService.clearCart(userId, session);
     return created[0] as OrderDocument;
   });
 
-  const payment = await initiatePayment(order, provider);
+  let payment;
+  try {
+    payment = await initiatePayment(order, provider);
+  } catch (error) {
+    await withTransaction(async (session) => {
+      await releaseOrderReservation(order, session);
+      order.status = ORDER_STATUS.CANCELLED;
+      order.cancelledAt = new Date();
+      order.cancellationReason = 'Payment session could not be created';
+      order.paymentStatus = PAYMENT_STATUS.CANCELLED;
+      await order.save({ session });
+    });
+    throw error;
+  }
+
   order.checkoutSessionId = payment.sessionId;
   await order.save();
   const transaction = await Transaction.create({
@@ -87,7 +116,7 @@ export async function checkout(userId: string, input: CheckoutInput): Promise<{ 
     currency: order.currency,
     status: PAYMENT_STATUS.PENDING,
   });
-  return { order: toPlain(order as never), checkoutUrl: payment.checkoutUrl, transaction: toPlain(transaction as never) };
+  return { order: toPlain(order), checkoutUrl: payment.checkoutUrl, transaction: toPlain(transaction) };
 }
 
 async function managerStoreIds(userId: string): Promise<string[]> {
@@ -105,7 +134,10 @@ export async function listOrders(
   if (role === 'customer') filter.userId = userId;
   if (role === 'store_manager') {
     const allowedStoreIds = await managerStoreIds(userId);
-    filter['items.storeId'] = { $in: options.storeId && allowedStoreIds.includes(options.storeId) ? [options.storeId] : allowedStoreIds };
+    if (options.storeId && !allowedStoreIds.includes(options.storeId)) {
+      return { orders: [], meta: { page, limit, total: 0, totalPage: 0 } };
+    }
+    filter['items.storeId'] = { $in: options.storeId ? [options.storeId] : allowedStoreIds };
   }
   if (options.status) filter.status = options.status;
 
@@ -123,7 +155,7 @@ export async function getOrder(orderId: string, userId: string, role: string): P
   const order = await Order.findById(orderId);
   if (!order) throw AppError.notFound('Order not found', 'ORDER_NOT_FOUND');
   await assertOrderAccess(order, userId, role);
-  return toPlain(order as never);
+  return toPlain(order);
 }
 
 async function assertOrderAccess(order: IOrder, userId: string, role: string): Promise<void> {
@@ -145,20 +177,14 @@ export async function cancelOrder(orderId: string, userId: string, role: string,
   }
 
   await withTransaction(async (session) => {
-    for (const item of order.items) {
-      await Product.updateOne(
-        { _id: item.productId },
-        { $inc: { stock: item.quantity, reservedStock: -item.quantity } },
-        { session },
-      );
-    }
+    await releaseOrderReservation(order, session);
     order.status = ORDER_STATUS.CANCELLED;
     order.cancelledAt = new Date();
     order.cancellationReason = reason;
     if (order.paymentStatus !== PAYMENT_STATUS.PAID) order.paymentStatus = PAYMENT_STATUS.CANCELLED;
     await order.save({ session });
   });
-  return toPlain(order as never);
+  return toPlain(order);
 }
 
 export async function updateOrderStatus(orderId: string, status: string, userId: string, role: string): Promise<Record<string, unknown>> {
@@ -186,7 +212,7 @@ export async function updateOrderStatus(orderId: string, status: string, userId:
     order.status = status;
     await order.save({ session });
   });
-  return toPlain(order as never);
+  return toPlain(order);
 }
 
 export async function finalizePaidOrder(orderId: string): Promise<void> {

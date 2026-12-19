@@ -1,3 +1,4 @@
+import type { ClientSession } from 'mongoose';
 import { AppError } from '../errors/AppError.js';
 import { Cart, type CartDocument } from '../models/Cart.js';
 import { Product } from '../models/Product.js';
@@ -74,6 +75,10 @@ export async function removeCartItem(userId: string, productId: string): Promise
   return toPlain(cart);
 }
 
-export async function clearCart(userId: string): Promise<void> {
-  await Cart.updateOne({ userId }, { $set: { items: [], subtotal: 0, deliveryFee: 0, total: 0 } });
+export async function clearCart(userId: string, session?: ClientSession): Promise<void> {
+  await Cart.updateOne(
+    { userId },
+    { $set: { items: [], subtotal: 0, deliveryFee: 0, total: 0 } },
+    { session },
+  );
 }

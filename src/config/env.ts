@@ -3,6 +3,16 @@ import { z } from 'zod';
 
 dotenv.config();
 
+const urlListSchema = z.string().min(1)
+  .refine((value) => value.split(',').every((part) => {
+    try {
+      new URL(part.trim());
+      return true;
+    } catch {
+      return false;
+    }
+  }), 'Must be a comma-separated list of valid URLs');
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().int().positive().default(9000),
@@ -28,7 +38,8 @@ const envSchema = z.object({
   SSLCOMMERZ_CANCEL_URL: z.string().url().optional(),
   GEMINI_API_KEY: z.string().optional(),
   GEMINI_MODEL: z.string().default('gemini-2.0-flash'),
-  CLIENT_URL: z.string().url().default('http://localhost:3000'),
+  CLIENT_URL: urlListSchema.default('http://localhost:3000'),
+  SERVER_URL: z.string().url().optional(),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(900000),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(100),
   BCRYPT_SALT_ROUNDS: z.coerce.number().int().min(4).max(15).default(10),

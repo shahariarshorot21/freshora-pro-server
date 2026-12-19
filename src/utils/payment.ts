@@ -4,6 +4,7 @@ import env from '../config/env.js';
 import { AppError } from '../errors/AppError.js';
 import { PAYMENT_PROVIDERS, type PaymentProvider } from '../constants/index.js';
 import type { IOrder } from '../interfaces/catalog.interface.js';
+import { asPlainRecord } from './plain.js';
 
 let stripeClient: Stripe | null = null;
 
@@ -11,6 +12,12 @@ function stripe(): Stripe {
   if (!env.STRIPE_SECRET_KEY) throw AppError.internal('Stripe is not configured', 'STRIPE_NOT_CONFIGURED');
   stripeClient ??= new Stripe(env.STRIPE_SECRET_KEY);
   return stripeClient;
+}
+
+export function sslCommerzBaseUrl(): string {
+  return env.SSLCOMMERZ_IS_SANDBOX === 'true'
+    ? 'https://sandbox.sslcommerz.com'
+    : 'https://securepay.sslcommerz.com';
 }
 
 export function getPaymentProvider(requested: PaymentProvider): PaymentProvider {
@@ -54,8 +61,7 @@ export async function initiatePayment(order: IOrder, provider: PaymentProvider):
     return { checkoutUrl: session.url, reference: session.id, sessionId: session.id, provider };
   }
 
-  const isSandbox = env.SSLCOMMERZ_IS_SANDBOX === 'true';
-  const base = isSandbox ? 'https://sandbox.shoppay2op.com:443' : 'https://secure.shoppay2op.com';
+  const base = sslCommerzBaseUrl();
   const form: Record<string, string> = {
     store_id: env.SSLCOMMERZ_STORE_ID ?? '',
     store_passwd: env.SSLCOMMERZ_STORE_PASSWORD ?? '',
@@ -65,7 +71,7 @@ export async function initiatePayment(order: IOrder, provider: PaymentProvider):
     success_url: env.SSLCOMMERZ_SUCCESS_URL ?? `${env.CLIENT_URL}/payment/success`,
     fail_url: env.SSLCOMMERZ_FAIL_URL ?? `${env.CLIENT_URL}/payment/fail`,
     cancel_url: env.SSLCOMMERZ_CANCEL_URL ?? `${env.CLIENT_URL}/payment/cancel`,
-    ipn_url: `${env.CLIENT_URL}/api/payments/sslcommerz/ipn`,
+    ipn_url: `${env.SERVER_URL ?? `http://localhost:${env.PORT}`}/api/v1/payments/sslcommerz/ipn`,
     cus_name: String((order.deliveryAddress as Record<string, unknown>).fullName ?? 'Customer'),
     cus_email: 'customer@greenbasket.local',
     cus_phone: order.contactPhone,
@@ -77,16 +83,20 @@ export async function initiatePayment(order: IOrder, provider: PaymentProvider):
     product_category: 'Grocery',
     product_profile: 'general',
   };
-  const response = await fetch(`${base}/api/v1/gw/session/start`, {
+  const response = await fetch(`${base}/gwprocess/v4/api.php`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams(form).toString(),
   });
-  const body = await response.json() as { status?: string; gatewayPageURL?: string; failedreason?: string };
-  if (!response.ok || body.status !== 'SUCCESS' || !body.gatewayPageURL) {
-    throw AppError.badRequest(body.failedreason ?? 'SSLCommerz session failed', 'PAYMENT_INIT_FAILED');
+  const rawPayload: unknown = await response.json();
+  const body = asPlainRecord(rawPayload);
+  const status = typeof body.status === 'string' ? body.status : '';
+  const gatewayPageURL = typeof body.gatewayPageURL === 'string' ? body.gatewayPageURL : '';
+  const failedreason = typeof body.failedreason === 'string' ? body.failedreason : '';
+  if (!response.ok || status !== 'SUCCESS' || !gatewayPageURL) {
+    throw AppError.badRequest(failedreason || 'SSLCommerz session failed', 'PAYMENT_INIT_FAILED');
   }
-  return { checkoutUrl: body.gatewayPageURL, reference: order._id.toString(), provider };
+  return { checkoutUrl: gatewayPageURL, reference: order._id.toString(), provider };
 }
 
 export function verifyStripeWebhook(rawBody: Buffer, signature: string): Stripe.Event {
@@ -102,13 +112,51 @@ export async function retrieveStripeSession(sessionId: string): Promise<Stripe.C
   return stripe().checkout.sessions.retrieve(sessionId);
 }
 
+function md5(value: string): string {
+  return crypto.createHash('md5').update(value).digest('hex');
+}
+
 export function verifySslCommerzIpn(payload: Record<string, string>): boolean {
   const secret = env.SSLCOMMERZ_STORE_PASSWORD;
   if (!secret) throw AppError.internal('SSLCommerz is not configured', 'SSLCOMMERZ_NOT_CONFIGURED');
-  const provided = payload.verify_key;
-  if (!provided) return false;
-  const fields = ['tran_id', 'amount', 'currency', 'status', 'bank_tran_id', 'card_type', 'store_id'];
-  const signingString = fields.map((field) => `${field}=${payload[field] ?? ''}`).join('&') + `&store_passwd=${secret}`;
-  const expected = crypto.createHash('md5').update(signingString).digest('hex');
-  return expected === provided.toLowerCase();
+  const keyList = payload.verify_key;
+  const signature = payload.verify_sign;
+  if (!keyList || !signature) return false;
+
+  const signedFields = keyList
+    .split(',')
+    .map((key) => key.trim())
+    .filter(Boolean)
+    .map((key) => [key, payload[key] ?? ''] as [string, string]);
+  signedFields.push(['store_passwd', md5(secret)]);
+  signedFields.sort(([left], [right]) => left.localeCompare(right));
+  const expected = md5(signedFields.map(([key, value]) => `${key}=${value}`).join('&'));
+
+  const expectedBuffer = Buffer.from(expected, 'hex');
+  const providedBuffer = Buffer.from(signature.toLowerCase(), 'hex');
+  return expectedBuffer.length === providedBuffer.length && crypto.timingSafeEqual(expectedBuffer, providedBuffer);
+}
+
+export async function validateSslCommerzTransaction(payload: Record<string, string>): Promise<Record<string, unknown>> {
+  if (!env.sslCommerzConfigured) {
+    throw AppError.internal('SSLCommerz is not configured', 'SSLCOMMERZ_NOT_CONFIGURED');
+  }
+  if (!payload.val_id) throw AppError.badRequest('Missing validation id', 'MISSING_VAL_ID');
+
+  const params = new URLSearchParams({
+    val_id: payload.val_id,
+    store_id: env.SSLCOMMERZ_STORE_ID ?? '',
+    store_passwd: env.SSLCOMMERZ_STORE_PASSWORD ?? '',
+    format: 'json',
+  });
+  const response = await fetch(`${sslCommerzBaseUrl()}/validator/api/validationserverAPI.php?${params}`);
+  const rawPayload: unknown = await response.json();
+  const validation = asPlainRecord(rawPayload);
+  if (!response.ok) {
+    throw AppError.badRequest(
+      typeof validation.err === 'string' ? validation.err : 'SSLCommerz validation failed',
+      'PAYMENT_VALIDATION_FAILED',
+    );
+  }
+  return validation;
 }

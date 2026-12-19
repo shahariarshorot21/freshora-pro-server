@@ -1,9 +1,9 @@
 import { AppError } from '../errors/AppError.js';
-import { Category, type CategoryDocument } from '../models/Category.js';
+import { Category } from '../models/Category.js';
 import { getPagination, getSort, type PaginationOptions } from '../utils/pagination.js';
 import { createSlug } from '../utils/slug.js';
 import { deleteImage } from '../utils/cloudinary.js';
-import { toPlain, toPlainArray } from '../utils/toPlain.js';
+import { toPlain, toPlainArray, toPlainLean } from '../utils/toPlain.js';
 
 interface CategoryInput {
   name: string;
@@ -46,7 +46,7 @@ export async function listCategories(options: PaginationOptions & { search?: str
 export async function getCategory(categoryId: string): Promise<Record<string, unknown>> {
   const category = await Category.findById(categoryId).lean();
   if (!category) throw AppError.notFound('Category not found', 'CATEGORY_NOT_FOUND');
-  return toPlain(category as unknown as CategoryDocument);
+  return toPlainLean(category);
 }
 
 export async function updateCategory(categoryId: string, input: Partial<CategoryInput>): Promise<Record<string, unknown>> {
