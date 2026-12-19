@@ -1,0 +1,52 @@
+import type { Request, Response } from 'express';
+import { AppError } from '../errors/AppError.js';
+import type { Role } from '../constants/index.js';
+import { uploadImages } from '../utils/cloudinary.js';
+import * as service from '../services/product.service.js';
+import { sendResponse } from '../utils/sendResponse.js';
+
+function actor(req: Request): { role: Role; userId: string } {
+  if (!req.user) throw AppError.unauthorized();
+  return { role: req.user.role, userId: req.user.userId };
+}
+
+export async function create(req: Request, res: Response): Promise<void> {
+  const { role, userId } = actor(req);
+  sendResponse(res, { statusCode: 201, message: 'Product created', data: await service.createProduct(req.body, role, userId) });
+}
+
+export async function list(req: Request, res: Response): Promise<void> {
+  const result = await service.listProducts(req.query);
+  sendResponse(res, { statusCode: 200, message: 'Products retrieved', data: result.products, meta: result.meta });
+}
+
+export async function getById(req: Request, res: Response): Promise<void> {
+  sendResponse(res, { statusCode: 200, message: 'Product retrieved', data: await service.getProduct(String(req.params.productId)) });
+}
+
+export async function update(req: Request, res: Response): Promise<void> {
+  const { role, userId } = actor(req);
+  sendResponse(res, {
+    statusCode: 200,
+    message: 'Product updated',
+    data: await service.updateProduct(String(req.params.productId), req.body, role, userId),
+  });
+}
+
+export async function remove(req: Request, res: Response): Promise<void> {
+  const { role, userId } = actor(req);
+  await service.deleteProduct(String(req.params.productId), role, userId);
+  sendResponse(res, { statusCode: 200, message: 'Product deleted' });
+}
+
+export async function uploadImagesForProduct(req: Request, res: Response): Promise<void> {
+  const { role, userId } = actor(req);
+  const files = (req.files as Express.Multer.File[] | undefined) ?? (req.file ? [req.file] : []);
+  if (!files.length) throw AppError.badRequest('At least one image is required', 'IMAGE_REQUIRED');
+  const assets = await uploadImages(files, 'products');
+  sendResponse(res, {
+    statusCode: 200,
+    message: 'Product images uploaded',
+    data: await service.attachProductImages(String(req.params.productId), assets, role, userId),
+  });
+}
