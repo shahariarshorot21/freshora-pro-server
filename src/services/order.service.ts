@@ -8,6 +8,7 @@ import {
   type PaymentProvider,
 } from '../constants/index.js';
 import { Cart } from '../models/Cart.js';
+import { Store } from '../models/Store.js';
 import { Order, type OrderDocument } from '../models/Order.js';
 import { Product } from '../models/Product.js';
 import { Transaction } from '../models/Transaction.js';
@@ -89,6 +90,11 @@ export async function checkout(userId: string, input: CheckoutInput): Promise<{ 
   return { order: toPlain(order as never), checkoutUrl: payment.checkoutUrl, transaction: toPlain(transaction as never) };
 }
 
+async function managerStoreIds(userId: string): Promise<string[]> {
+  const stores = await Store.find({ managerId: userId }).select('_id').lean();
+  return stores.map((store) => String(store._id));
+}
+
 export async function listOrders(
   userId: string,
   role: string,
@@ -97,9 +103,11 @@ export async function listOrders(
   const { page, limit, skip } = getPagination(options);
   const filter: Record<string, unknown> = {};
   if (role === 'customer') filter.userId = userId;
-  if (role === 'store_manager') filter['items.storeId'] = userId;
+  if (role === 'store_manager') {
+    const allowedStoreIds = await managerStoreIds(userId);
+    filter['items.storeId'] = { $in: options.storeId && allowedStoreIds.includes(options.storeId) ? [options.storeId] : allowedStoreIds };
+  }
   if (options.status) filter.status = options.status;
-  if (options.storeId) filter['items.storeId'] = options.storeId;
 
   const [orders, total] = await Promise.all([
     Order.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
@@ -114,21 +122,24 @@ export async function listOrders(
 export async function getOrder(orderId: string, userId: string, role: string): Promise<Record<string, unknown>> {
   const order = await Order.findById(orderId);
   if (!order) throw AppError.notFound('Order not found', 'ORDER_NOT_FOUND');
-  assertOrderAccess(order, userId, role);
+  await assertOrderAccess(order, userId, role);
   return toPlain(order as never);
 }
 
-function assertOrderAccess(order: IOrder, userId: string, role: string): void {
+async function assertOrderAccess(order: IOrder, userId: string, role: string): Promise<void> {
   if (role === 'admin') return;
   if (role === 'customer' && order.userId.toString() === userId) return;
-  if (role === 'store_manager' && order.items.some((item) => item.storeId.toString() === userId)) return;
+  if (role === 'store_manager') {
+    const allowedStoreIds = await managerStoreIds(userId);
+    if (order.items.some((item) => allowedStoreIds.includes(item.storeId.toString()))) return;
+  }
   throw AppError.forbidden('You cannot access this order', 'ORDER_ACCESS_DENIED');
 }
 
 export async function cancelOrder(orderId: string, userId: string, role: string, reason?: string): Promise<Record<string, unknown>> {
   const order = await Order.findById(orderId);
   if (!order) throw AppError.notFound('Order not found', 'ORDER_NOT_FOUND');
-  assertOrderAccess(order, userId, role);
+  await assertOrderAccess(order, userId, role);
   if (!CANCELLABLE_STATUSES.includes(order.status as typeof CANCELLABLE_STATUSES[number])) {
     throw AppError.conflict('Order can no longer be cancelled', 'ORDER_NOT_CANCELLABLE');
   }
@@ -153,7 +164,7 @@ export async function cancelOrder(orderId: string, userId: string, role: string,
 export async function updateOrderStatus(orderId: string, status: string, userId: string, role: string): Promise<Record<string, unknown>> {
   const order = await Order.findById(orderId);
   if (!order) throw AppError.notFound('Order not found', 'ORDER_NOT_FOUND');
-  assertOrderAccess(order, userId, role);
+  await assertOrderAccess(order, userId, role);
   if (order.status === ORDER_STATUS.CANCELLED || order.status === ORDER_STATUS.DELIVERED) {
     throw AppError.conflict('Finalized orders cannot change status', 'ORDER_FINALIZED');
   }
