@@ -151,5 +151,5 @@ Use a MongoDB Atlas replica set for transaction support, terminate TLS at a reve
 ## Verification
 
 - `npm run build` — passes
-- `npm test` — 7 tests passing
+- `npm test` — 8 tests passing
 - Public routes and protected-route enforcement are covered by the Vitest suite.
