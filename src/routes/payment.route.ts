@@ -1,0 +1,22 @@
+import { Router } from 'express';
+import { catchAsync } from '../utils/catchAsync.js';
+import { authenticate, requireActiveUser } from '../middlewares/auth.js';
+import * as orderController from '../controllers/order.controller.js';
+import * as paymentController from '../controllers/payment.controller.js';
+
+const router = Router();
+
+router.post('/verify-stripe-session', catchAsync(orderController.verifyStripeSession));
+router.post('/stripe/webhook', catchAsync(paymentController.stripeWebhook));
+router.post('/sslcommerz/ipn', catchAsync(paymentController.sslCommerzIpn));
+router.all('/success/:orderId', catchAsync(orderController.paymentSuccess));
+router.all('/success', catchAsync(orderController.paymentSuccess));
+router.all('/fail/:orderId', catchAsync(orderController.paymentFail));
+router.all('/fail', catchAsync(orderController.paymentFail));
+router.all('/cancel/:orderId', catchAsync(orderController.paymentCancel));
+router.all('/cancel', catchAsync(orderController.paymentCancel));
+
+router.use(authenticate, requireActiveUser);
+router.get('/transactions', catchAsync(orderController.listTransactions));
+
+export default router;
