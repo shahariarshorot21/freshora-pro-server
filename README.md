@@ -124,7 +124,7 @@ All requests and responses use JSON. Successful responses follow `{ success, sta
 - Roles: `customer`, `store_manager`, `admin`. Managers can only mutate their own stores/products/orders.
 - Customers can only read their own profile, cart, orders, addresses, and transactions.
 - MongoDB transactions plus `stock`/`reservedStock` prevent overselling; reservations are released on cancellation and consumed on delivery.
-- Payment success is verified by Stripe webhook signature or explicit checkout-session retrieval with amount/currency checks; SSLCommerz IPN uses a verification key.
+- Payment success is verified by Stripe webhook signature or explicit checkout-session retrieval with amount/currency checks; SSLCommerz IPN uses a verification key. The success callback rejects unverified payloads.
 - Secrets are read only from environment variables; `.env` is gitignored.
 
 ## External integrations without credentials

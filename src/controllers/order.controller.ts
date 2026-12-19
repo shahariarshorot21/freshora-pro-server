@@ -4,11 +4,18 @@ import { PAYMENT_STATUS } from '../constants/index.js';
 import * as cartService from '../services/cart.service.js';
 import * as orderService from '../services/order.service.js';
 import * as paymentService from '../services/payment.service.js';
+import { verifySslCommerzIpn } from '../utils/payment.js';
 import { sendResponse } from '../utils/sendResponse.js';
 
 function actor(req: Request): { userId: string; role: string } {
   if (!req.user) throw AppError.unauthorized();
   return { userId: req.user.userId, role: req.user.role };
+}
+
+function callbackPayload(req: Request): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries({ ...req.query, ...req.body }).map(([key, value]) => [key, String(value)]),
+  );
 }
 
 export async function getCart(req: Request, res: Response): Promise<void> {
@@ -88,31 +95,48 @@ export async function verifyStripeSession(req: Request, res: Response): Promise<
 }
 
 export async function paymentSuccess(req: Request, res: Response): Promise<void> {
-  const orderId = String(req.params.orderId ?? req.body.orderId ?? req.query.tran_id ?? '');
-  const status = String(req.query.status ?? req.body.status ?? PAYMENT_STATUS.PAID);
-  const data = await paymentService.markPayment(orderId, status === 'VALID' || status === PAYMENT_STATUS.PAID ? PAYMENT_STATUS.PAID : status, {
-    providerTransactionId: String(req.query.tran_id ?? req.body.tran_id ?? ''),
-    checkoutSessionId: String(req.query.session_id ?? req.body.session_id ?? ''),
-    rawPayload: { ...req.query, ...req.body },
-  });
-  sendResponse(res, { statusCode: 200, message: 'Payment callback processed', data });
+  const payload = callbackPayload(req);
+  const orderId = String(req.params.orderId ?? payload.orderId ?? payload.tran_id ?? '');
+
+  if (payload.session_id) {
+    const data = await paymentService.verifyStripeCheckout(payload.session_id);
+    sendResponse(res, { statusCode: 200, message: 'Payment verified by Stripe', data });
+    return;
+  }
+
+  if (payload.verify_key) {
+    if (!verifySslCommerzIpn(payload)) throw AppError.unauthorized('Invalid IPN verification key', 'INVALID_IPN');
+    if (payload.status !== 'VALID') throw AppError.badRequest('SSLCommerz did not report a successful payment', 'PAYMENT_NOT_VERIFIED');
+    const data = await paymentService.markPayment(orderId, PAYMENT_STATUS.PAID, {
+      providerTransactionId: payload.bank_tran_id ?? payload.tran_id,
+      rawPayload: payload,
+    });
+    sendResponse(res, { statusCode: 200, message: 'Payment verified by SSLCommerz', data });
+    return;
+  }
+
+  throw AppError.badRequest('Payment success callbacks require a session_id or verified IPN payload', 'UNVERIFIED_CALLBACK');
 }
 
 export async function paymentFail(req: Request, res: Response): Promise<void> {
-  const orderId = String(req.params.orderId ?? req.body.orderId ?? req.query.tran_id ?? '');
+  const payload = callbackPayload(req);
+  const orderId = String(req.params.orderId ?? payload.orderId ?? payload.tran_id ?? '');
+  if (payload.verify_key && !verifySslCommerzIpn(payload)) {
+    throw AppError.unauthorized('Invalid IPN verification key', 'INVALID_IPN');
+  }
   const data = await paymentService.markPayment(orderId, PAYMENT_STATUS.FAILED, {
-    providerTransactionId: String(req.query.tran_id ?? req.body.tran_id ?? ''),
-    rawPayload: { ...req.query, ...req.body },
+    providerTransactionId: payload.bank_tran_id ?? payload.tran_id,
+    rawPayload: payload,
   });
   sendResponse(res, { statusCode: 200, message: 'Payment failure recorded', data });
 }
 
 export async function paymentCancel(req: Request, res: Response): Promise<void> {
-  const orderId = String(req.params.orderId ?? req.body.orderId ?? req.query.tran_id ?? '');
+  const payload = callbackPayload(req);
+  const orderId = String(req.params.orderId ?? payload.orderId ?? payload.tran_id ?? '');
   const data = await paymentService.markPayment(orderId, PAYMENT_STATUS.CANCELLED, {
-    providerTransactionId: String(req.query.tran_id ?? req.body.tran_id ?? ''),
-    rawPayload: { ...req.query, ...req.body },
+    providerTransactionId: payload.bank_tran_id ?? payload.tran_id,
+    rawPayload: payload,
   });
   sendResponse(res, { statusCode: 200, message: 'Payment cancellation recorded', data });
 }
-
