@@ -22,6 +22,7 @@ export interface IUser {
   passwordHash?: string;
   phone?: string;
   avatar?: { url: string; publicId?: string };
+  image?: string;
   role: Role;
   googleId?: string;
   emailVerified: boolean;

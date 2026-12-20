@@ -24,6 +24,7 @@ router.post('/google', validate(googleSchema), catchAsync(controller.googleLogin
 router.post('/refresh', validate(refreshSchema), catchAsync(controller.refresh));
 
 router.use(authenticate, requireActiveUser);
+router.post('/logout', catchAsync(controller.logout));
 router.get('/me', catchAsync(controller.getProfile));
 router.patch('/me', validate(updateProfileSchema), catchAsync(controller.updateProfile));
 router.post('/me/addresses', validate(addAddressSchema), catchAsync(controller.addAddress));

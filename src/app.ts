@@ -1,8 +1,10 @@
-import express, { type Request } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
+import { toNodeHandler } from 'better-auth/node';
 import env from './config/env.js';
+import { getBetterAuth } from './config/betterAuth.js';
 import { isDatabaseConnected } from './config/database.js';
 import router from './routes/index.js';
 import { globalErrorHandler, notFoundHandler } from './middlewares/globalErrorHandler.js';
@@ -14,6 +16,25 @@ app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(helmet());
 app.use(cors({ origin: env.CLIENT_URL.split(',').map((url) => url.trim()), credentials: true }));
+app.use(rateLimit({
+  windowMs: env.RATE_LIMIT_WINDOW_MS,
+  limit: env.RATE_LIMIT_MAX,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { success: false, statusCode: 429, message: 'Too many requests, please try again later', data: null },
+}));
+
+// Better Auth owns its request body parsing; mount before Express body parsers.
+const betterAuthHandler = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    await toNodeHandler(getBetterAuth().handler)(req, res);
+  } catch (error) {
+    next(error);
+  }
+};
+app.all('/api/v1/auth/better', betterAuthHandler);
+app.all('/api/v1/auth/better/*splat', betterAuthHandler);
+
 app.use(express.json({
   limit: '1mb',
   verify: (req, _res, buf) => {
@@ -23,19 +44,12 @@ app.use(express.json({
   },
 }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
-app.use(rateLimit({
-  windowMs: env.RATE_LIMIT_WINDOW_MS,
-  limit: env.RATE_LIMIT_MAX,
-  standardHeaders: 'draft-7',
-  legacyHeaders: false,
-  message: { success: false, statusCode: 429, message: 'Too many requests, please try again later', data: null },
-}));
 
 app.get('/', (_req, res) => {
   sendResponse(res, {
     statusCode: 200,
-    message: 'GreenBasket backend API is running',
-    data: { name: 'GreenBasket', version: '1.0.0', environment: env.NODE_ENV },
+    message: 'Freshora backend API is running',
+    data: { name: 'FresHora', version: '1.0.0', environment: env.NODE_ENV },
   });
 });
 

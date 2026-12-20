@@ -28,6 +28,7 @@ const userSchema = new Schema<IUser>(
       url: { type: String, default: '' },
       publicId: { type: String },
     },
+    image: { type: String, trim: true },
     role: { type: String, enum: Object.values(ROLES), default: ROLES.CUSTOMER, index: true },
     googleId: { type: String, index: true, sparse: true },
     emailVerified: { type: Boolean, default: false },

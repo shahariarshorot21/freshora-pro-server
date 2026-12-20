@@ -8,19 +8,32 @@ function currentUserId(req: Request): string {
   return req.user.userId;
 }
 
+function applySessionCookies(res: Response, cookies?: string[]): void {
+  if (cookies?.length) res.setHeader('Set-Cookie', cookies);
+}
+
 export async function register(req: Request, res: Response): Promise<void> {
   const result = await authService.registerUser(req.body);
+  applySessionCookies(res, result.setCookie);
   sendResponse(res, { statusCode: 201, message: 'Registration successful', data: result });
 }
 
 export async function login(req: Request, res: Response): Promise<void> {
   const result = await authService.loginUser(req.body.email, req.body.password);
+  applySessionCookies(res, result.setCookie);
   sendResponse(res, { statusCode: 200, message: 'Login successful', data: result });
 }
 
 export async function googleLogin(req: Request, res: Response): Promise<void> {
   const result = await authService.loginWithGoogle(req.body.idToken);
+  applySessionCookies(res, result.setCookie);
   sendResponse(res, { statusCode: 200, message: 'Google sign-in successful', data: result });
+}
+
+export async function logout(req: Request, res: Response): Promise<void> {
+  const cookies = await authService.logoutUser(req.headers);
+  applySessionCookies(res, cookies);
+  sendResponse(res, { statusCode: 200, message: 'Logged out', data: { success: true } });
 }
 
 export async function refresh(req: Request, res: Response): Promise<void> {

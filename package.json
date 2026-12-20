@@ -16,6 +16,7 @@
   "license": "ISC",
   "dependencies": {
     "bcryptjs": "^3.0.3",
+    "better-auth": "^1.7.31",
     "cloudinary": "^2.12.0",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
@@ -24,6 +25,7 @@
     "google-auth-library": "^11.4.1",
     "helmet": "^9.0.0",
     "jsonwebtoken": "^9.0.3",
+    "mongodb": "^7.10.1",
     "mongoose": "^9.13.6",
     "multer": "^2.5.0",
     "stripe": "^23.4.0",
