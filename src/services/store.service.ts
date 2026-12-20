@@ -100,6 +100,37 @@ export async function updateStore(
   return toPlain(store);
 }
 
+export async function assignStoreManager(storeId: string, managerId: string): Promise<Record<string, unknown>> {
+  const store = await Store.findById(storeId);
+  if (!store) throw AppError.notFound('Store not found', 'STORE_NOT_FOUND');
+  const manager = await User.findById(managerId);
+  if (!manager) throw AppError.notFound('Store manager not found', 'MANAGER_NOT_FOUND');
+  if (manager.role !== ROLES.STORE_MANAGER) throw AppError.badRequest('Selected user is not a store manager', 'INVALID_MANAGER_ROLE');
+
+  const previous = await User.findById(store.managerId);
+  if (previous) {
+    previous.managedStores = previous.managedStores.filter((id) => id.toString() !== storeId);
+    await previous.save();
+  }
+  if (!manager.managedStores.some((id) => id.toString() === storeId)) manager.managedStores.push(store._id);
+  await manager.save();
+  store.managerId = manager._id;
+  await store.save();
+  return toPlain(store);
+}
+
+export async function setStoreActivation(
+  storeId: string,
+  input: { isActive: boolean; isApproved?: boolean },
+): Promise<Record<string, unknown>> {
+  const store = await Store.findById(storeId);
+  if (!store) throw AppError.notFound('Store not found', 'STORE_NOT_FOUND');
+  store.isActive = input.isActive;
+  if (input.isApproved !== undefined) store.isApproved = input.isApproved;
+  await store.save();
+  return toPlain(store);
+}
+
 export async function deleteStore(storeId: string, role: Role, userId: string): Promise<void> {
   const store = await Store.findById(storeId);
   if (!store) throw AppError.notFound('Store not found', 'STORE_NOT_FOUND');

@@ -24,6 +24,14 @@ const storeBody = z.object({
 
 export const createStoreSchema = z.object({ body: storeBody });
 export const updateStoreSchema = z.object({ body: storeBody.partial() });
+export const managerAssignmentSchema = z.object({
+  params: z.object({ storeId: z.string().regex(/^[a-fA-F0-9]{24}$/) }),
+  body: z.object({ managerId: z.string().regex(/^[a-fA-F0-9]{24}$/) }),
+});
+export const storeActivationSchema = z.object({
+  params: z.object({ storeId: z.string().regex(/^[a-fA-F0-9]{24}$/) }),
+  body: z.object({ isActive: z.boolean(), isApproved: z.boolean().optional() }),
+});
 export const storeIdParam = z.object({ params: z.object({ storeId: z.string().regex(/^[a-fA-F0-9]{24}$/) }) });
 export const listStoresSchema = z.object({
   query: paginationQuery.extend({

@@ -13,6 +13,11 @@ export const updateCartItemSchema = z.object({
   body: z.object({ quantity: z.number().int().positive().max(100) }),
 });
 
+export const cartQuantityDeltaSchema = z.object({
+  params: z.object({ productId: objectId }),
+  body: z.object({ quantity: z.number().int().positive().max(100).optional() }).optional(),
+});
+
 export const checkoutSchema = z.object({
   body: z.object({
     deliveryAddress: addressSchema,

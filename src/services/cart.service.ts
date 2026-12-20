@@ -67,6 +67,16 @@ export async function updateCartItem(userId: string, productId: string, quantity
   return toPlain(cart);
 }
 
+export async function adjustCartItem(userId: string, productId: string, delta: number): Promise<Record<string, unknown>> {
+  if (!Number.isInteger(delta) || delta === 0) throw AppError.badRequest('Quantity delta must be a non-zero integer', 'INVALID_QUANTITY_DELTA');
+  const cart = await getOrCreateCart(userId);
+  const item = cart.items.find((entry) => entry.productId.toString() === productId);
+  if (!item) throw AppError.notFound('Cart item not found', 'CART_ITEM_NOT_FOUND');
+  const nextQuantity = item.quantity + delta;
+  if (nextQuantity <= 0) return removeCartItem(userId, productId);
+  return updateCartItem(userId, productId, nextQuantity);
+}
+
 export async function removeCartItem(userId: string, productId: string): Promise<Record<string, unknown>> {
   const cart = await getOrCreateCart(userId);
   cart.items = cart.items.filter((item) => item.productId.toString() !== productId);
@@ -81,4 +91,9 @@ export async function clearCart(userId: string, session?: ClientSession): Promis
     { $set: { items: [], subtotal: 0, deliveryFee: 0, total: 0 } },
     { session },
   );
+}
+
+export async function clearCartForUser(userId: string): Promise<Record<string, unknown>> {
+  await clearCart(userId);
+  return getCart(userId);
 }

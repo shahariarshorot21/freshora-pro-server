@@ -46,6 +46,32 @@ export async function removeCartItem(req: Request, res: Response): Promise<void>
   });
 }
 
+export async function incrementCartItem(req: Request, res: Response): Promise<void> {
+  const delta = typeof req.body?.quantity === 'number' ? req.body.quantity : 1;
+  sendResponse(res, {
+    statusCode: 200,
+    message: 'Cart item quantity increased',
+    data: await cartService.adjustCartItem(actor(req).userId, String(req.params.productId), delta),
+  });
+}
+
+export async function decrementCartItem(req: Request, res: Response): Promise<void> {
+  const delta = typeof req.body?.quantity === 'number' ? req.body.quantity : 1;
+  sendResponse(res, {
+    statusCode: 200,
+    message: 'Cart item quantity decreased',
+    data: await cartService.adjustCartItem(actor(req).userId, String(req.params.productId), -delta),
+  });
+}
+
+export async function clearCart(req: Request, res: Response): Promise<void> {
+  sendResponse(res, {
+    statusCode: 200,
+    message: 'Cart cleared',
+    data: await cartService.clearCartForUser(actor(req).userId),
+  });
+}
+
 export async function checkout(req: Request, res: Response): Promise<void> {
   const result = await orderService.checkout(actor(req).userId, req.body);
   sendResponse(res, { statusCode: 201, message: 'Order created; proceed to payment', data: result });

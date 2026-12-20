@@ -33,6 +33,22 @@ export async function update(req: Request, res: Response): Promise<void> {
   });
 }
 
+export async function assignManager(req: Request, res: Response): Promise<void> {
+  sendResponse(res, {
+    statusCode: 200,
+    message: 'Store manager assigned',
+    data: await service.assignStoreManager(String(req.params.storeId), String(req.body.managerId)),
+  });
+}
+
+export async function setActivation(req: Request, res: Response): Promise<void> {
+  sendResponse(res, {
+    statusCode: 200,
+    message: 'Store activation updated',
+    data: await service.setStoreActivation(String(req.params.storeId), req.body),
+  });
+}
+
 export async function remove(req: Request, res: Response): Promise<void> {
   const { role, userId } = actor(req);
   await service.deleteStore(String(req.params.storeId), role, userId);

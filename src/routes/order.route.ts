@@ -7,6 +7,7 @@ import * as controller from '../controllers/order.controller.js';
 import {
   addToCartSchema,
   cancelOrderSchema,
+  cartQuantityDeltaSchema,
   checkoutSchema,
   orderIdParam,
   orderQuerySchema,
@@ -19,8 +20,11 @@ const router = Router();
 router.use(authenticate, requireActiveUser);
 
 router.get('/cart', catchAsync(controller.getCart));
+router.delete('/cart', catchAsync(controller.clearCart));
 router.post('/cart/items', validate(addToCartSchema), catchAsync(controller.addToCart));
 router.patch('/cart/items/:productId', validate(updateCartItemSchema), catchAsync(controller.updateCartItem));
+router.post('/cart/items/:productId/increment', validate(cartQuantityDeltaSchema), catchAsync(controller.incrementCartItem));
+router.post('/cart/items/:productId/decrement', validate(cartQuantityDeltaSchema), catchAsync(controller.decrementCartItem));
 router.delete('/cart/items/:productId', catchAsync(controller.removeCartItem));
 router.post('/checkout', validate(checkoutSchema), catchAsync(controller.checkout));
 
