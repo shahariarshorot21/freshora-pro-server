@@ -1,7 +1,9 @@
 import { AppError } from '../errors/AppError.js';
 import { ORDER_STATUS, PAYMENT_STATUS, type PaymentStatus } from '../constants/index.js';
 import { Order } from '../models/Order.js';
+import { Payment } from '../models/Payment.js';
 import { Product } from '../models/Product.js';
+import { Store } from '../models/Store.js';
 import { Transaction } from '../models/Transaction.js';
 import env from '../config/env.js';
 import {
@@ -9,12 +11,13 @@ import {
   validateSslCommerzTransaction,
   verifySslCommerzIpn,
 } from '../utils/payment.js';
+import { assertOrderAccess } from './order.service.js';
 import { withTransaction } from '../utils/transaction.js';
 import { toPlain, toPlainLeanArray } from '../utils/toPlain.js';
 import { asPlainRecord, type PlainRecord } from '../utils/plain.js';
 
 const NON_RELEASABLE_STATUSES: PaymentStatus[] = [PAYMENT_STATUS.PAID, PAYMENT_STATUS.REFUNDED];
-const CANCELLABLE_ORDER_STATUSES = [ORDER_STATUS.PENDING, ORDER_STATUS.CONFIRMED, ORDER_STATUS.PREPARING];
+const CANCELLABLE_ORDER_STATUSES = [ORDER_STATUS.PENDING, ORDER_STATUS.CONFIRMED, ORDER_STATUS.PROCESSING, ORDER_STATUS.PREPARING];
 
 function orderIdFromMetadata(metadata: unknown): string {
   const orderId = typeof metadata === 'object' && metadata !== null
@@ -26,7 +29,7 @@ function orderIdFromMetadata(metadata: unknown): string {
 export async function markPayment(
   orderId: string,
   status: PaymentStatus,
-  details: { providerTransactionId?: string; paymentIntentId?: string; checkoutSessionId?: string; rawPayload?: Record<string, unknown> },
+  details: { providerTransactionId?: string; paymentIntentId?: string; checkoutSessionId?: string; rawPayload?: Record<string, unknown>; failureReason?: string },
 ): Promise<Record<string, unknown>> {
   const order = await Order.findById(orderId);
   if (!order) throw AppError.notFound('Order not found', 'ORDER_NOT_FOUND');
@@ -74,11 +77,22 @@ export async function markPayment(
     provider: order.paymentProvider ?? 'unknown',
   };
   if (status === PAYMENT_STATUS.PAID) setFields.verifiedAt = new Date();
-  await Transaction.updateOne(
-    { orderId: order._id, provider: order.paymentProvider ?? 'unknown' },
-    { $set: setFields },
-    { upsert: true, runValidators: true },
-  );
+  if (status === PAYMENT_STATUS.FAILED || status === PAYMENT_STATUS.CANCELLED) {
+    setFields.failureReason = details.failureReason
+      ?? (typeof details.rawPayload?.message === 'string' ? details.rawPayload.message : status);
+  }
+  await Promise.all([
+    Transaction.updateOne(
+      { orderId: order._id, provider: order.paymentProvider ?? 'unknown' },
+      { $set: setFields },
+      { upsert: true, runValidators: true },
+    ),
+    Payment.updateOne(
+      { orderId: order._id, provider: order.paymentProvider ?? 'unknown' },
+      { $set: setFields },
+      { upsert: true, runValidators: true },
+    ),
+  ]);
   return toPlain(order);
 }
 
@@ -164,6 +178,44 @@ export async function verifySslCommerzPayment(payload: Record<string, string>): 
 
 export async function listTransactions(userId: string): Promise<Record<string, unknown>[]> {
   return toPlainLeanArray(await Transaction.find({ userId }).sort({ createdAt: -1 }).lean());
+}
+
+export async function listPayments(userId: string, role: string): Promise<Record<string, unknown>[]> {
+  if (role === 'admin') return toPlainLeanArray(await Payment.find().sort({ createdAt: -1 }).lean());
+  if (role === 'customer') return toPlainLeanArray(await Payment.find({ userId }).sort({ createdAt: -1 }).lean());
+  const managerOrders = await Order.find({ 'items.storeId': { $in: await managerStoreIds(userId) } }).select('_id').lean();
+  return toPlainLeanArray(await Payment.find({ orderId: { $in: managerOrders.map((order) => order._id) } }).sort({ createdAt: -1 }).lean());
+}
+
+export async function getPaymentStatus(
+  orderId: string,
+  userId: string,
+  role: string,
+): Promise<Record<string, unknown>> {
+  const order = await Order.findById(orderId);
+  if (!order) throw AppError.notFound('Order not found', 'ORDER_NOT_FOUND');
+  await assertOrderAccess(order, userId, role);
+  const payment = await Payment.findOne({ orderId: order._id }).sort({ createdAt: -1 });
+  if (!payment) throw AppError.notFound('Payment not found', 'PAYMENT_NOT_FOUND');
+  return toPlain(payment);
+}
+
+export async function getPaymentById(
+  paymentId: string,
+  userId: string,
+  role: string,
+): Promise<Record<string, unknown>> {
+  const payment = await Payment.findById(paymentId);
+  if (!payment) throw AppError.notFound('Payment not found', 'PAYMENT_NOT_FOUND');
+  const order = await Order.findById(payment.orderId);
+  if (!order) throw AppError.notFound('Order not found', 'ORDER_NOT_FOUND');
+  await assertOrderAccess(order, userId, role);
+  return toPlain(payment);
+}
+
+async function managerStoreIds(userId: string): Promise<string[]> {
+  const stores = await Store.find({ managerId: userId }).select('_id').lean();
+  return stores.map((store) => String(store._id));
 }
 
 export function configuredPaymentProviders(): string[] {

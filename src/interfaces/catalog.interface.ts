@@ -94,6 +94,24 @@ export interface IOrder {
   updatedAt: Date;
 }
 
+export interface IPayment {
+  _id: Types.ObjectId;
+  userId: Types.ObjectId;
+  orderId: Types.ObjectId;
+  provider: string;
+  providerTransactionId?: string;
+  paymentIntentId?: string;
+  checkoutSessionId?: string;
+  amount: number;
+  currency: string;
+  status: string;
+  failureReason?: string;
+  verifiedAt?: Date;
+  rawPayload?: Record<string, unknown>;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export interface ITransaction {
   _id: Types.ObjectId;
   userId: Types.ObjectId;

@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { catchAsync } from '../utils/catchAsync.js';
 import { authenticate, requireActiveUser } from '../middlewares/auth.js';
+import { validate } from '../middlewares/validate.js';
+import { paymentIdParam, paymentOrderParam } from '../validations/payment.validation.js';
 import * as orderController from '../controllers/order.controller.js';
 import * as paymentController from '../controllers/payment.controller.js';
 
@@ -18,5 +20,8 @@ router.all('/cancel', catchAsync(orderController.paymentCancel));
 router.use(authenticate, requireActiveUser);
 router.post('/verify-stripe-session', catchAsync(orderController.verifyStripeSession));
 router.get('/transactions', catchAsync(orderController.listTransactions));
+router.get('/payments', catchAsync(paymentController.listPayments));
+router.get('/status/:orderId', validate(paymentOrderParam), catchAsync(paymentController.paymentStatus));
+router.get('/payments/:paymentId', validate(paymentIdParam), catchAsync(paymentController.paymentById));
 
 export default router;

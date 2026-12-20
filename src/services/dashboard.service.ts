@@ -137,6 +137,6 @@ export async function customerDashboard(userId: string): Promise<Record<string, 
     savedAddresses: addressCount?.addresses?.length ?? 0,
     transactions: transactionCount,
     recentOrders,
-    activeOrderStatuses: [ORDER_STATUS.PENDING, ORDER_STATUS.CONFIRMED, ORDER_STATUS.PREPARING, ORDER_STATUS.OUT_FOR_DELIVERY],
+    activeOrderStatuses: [ORDER_STATUS.PENDING, ORDER_STATUS.CONFIRMED, ORDER_STATUS.PROCESSING, ORDER_STATUS.READY_FOR_DELIVERY, ORDER_STATUS.OUT_FOR_DELIVERY],
   };
 }

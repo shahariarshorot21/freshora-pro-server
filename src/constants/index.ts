@@ -9,10 +9,13 @@ export type Role = (typeof ROLES)[keyof typeof ROLES];
 export const ORDER_STATUS = {
   PENDING: 'pending',
   CONFIRMED: 'confirmed',
-  PREPARING: 'preparing',
+  PROCESSING: 'processing',
+  READY_FOR_DELIVERY: 'ready_for_delivery',
   OUT_FOR_DELIVERY: 'out_for_delivery',
   DELIVERED: 'delivered',
   CANCELLED: 'cancelled',
+  // Legacy status kept for backward compatibility with existing records.
+  PREPARING: 'preparing',
 } as const;
 
 export type OrderStatus = (typeof ORDER_STATUS)[keyof typeof ORDER_STATUS];
@@ -34,13 +37,20 @@ export const PAYMENT_PROVIDERS = {
 
 export type PaymentProvider = (typeof PAYMENT_PROVIDERS)[keyof typeof PAYMENT_PROVIDERS];
 
-export const CANCELLABLE_STATUSES: OrderStatus[] = [ORDER_STATUS.PENDING, ORDER_STATUS.CONFIRMED, ORDER_STATUS.PREPARING];
+export const CANCELLABLE_STATUSES: OrderStatus[] = [
+  ORDER_STATUS.PENDING,
+  ORDER_STATUS.CONFIRMED,
+  ORDER_STATUS.PROCESSING,
+  ORDER_STATUS.PREPARING,
+];
 
 export const ACTIVE_ORDER_STATUSES: OrderStatus[] = [
   ORDER_STATUS.PENDING,
   ORDER_STATUS.CONFIRMED,
-  ORDER_STATUS.PREPARING,
+  ORDER_STATUS.PROCESSING,
+  ORDER_STATUS.READY_FOR_DELIVERY,
   ORDER_STATUS.OUT_FOR_DELIVERY,
+  ORDER_STATUS.PREPARING,
 ];
 
 export const ALLOWED_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];

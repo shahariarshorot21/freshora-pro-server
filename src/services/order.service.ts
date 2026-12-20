@@ -12,6 +12,7 @@ import { Cart } from '../models/Cart.js';
 import { Store } from '../models/Store.js';
 import { Order, type OrderDocument } from '../models/Order.js';
 import { Product } from '../models/Product.js';
+import { Payment } from '../models/Payment.js';
 import { Transaction } from '../models/Transaction.js';
 import { getPagination, type PaginationOptions } from '../utils/pagination.js';
 import { withTransaction } from '../utils/transaction.js';
@@ -39,7 +40,12 @@ async function releaseOrderReservation(order: OrderDocument, session: ClientSess
   }
 }
 
-export async function checkout(userId: string, input: CheckoutInput): Promise<{ order: Record<string, unknown>; checkoutUrl: string; transaction: Record<string, unknown> }> {
+export async function checkout(userId: string, input: CheckoutInput): Promise<{
+  order: Record<string, unknown>;
+  checkoutUrl: string;
+  transaction: Record<string, unknown>;
+  payment: Record<string, unknown>;
+}> {
   const provider = getPaymentProvider(input.paymentProvider);
   const delivery = asPlainRecord(input.deliveryAddress);
   const contactPhone = input.contactPhone ?? (typeof delivery.phone === 'string' ? delivery.phone : '');
@@ -107,16 +113,32 @@ export async function checkout(userId: string, input: CheckoutInput): Promise<{ 
 
   order.checkoutSessionId = payment.sessionId;
   await order.save();
-  const transaction = await Transaction.create({
-    userId: order.userId,
-    orderId: order._id,
-    provider,
-    checkoutSessionId: payment.sessionId,
-    amount: order.total,
-    currency: order.currency,
-    status: PAYMENT_STATUS.PENDING,
-  });
-  return { order: toPlain(order), checkoutUrl: payment.checkoutUrl, transaction: toPlain(transaction) };
+  const [transaction, paymentRecord] = await Promise.all([
+    Transaction.create({
+      userId: order.userId,
+      orderId: order._id,
+      provider,
+      checkoutSessionId: payment.sessionId,
+      amount: order.total,
+      currency: order.currency,
+      status: PAYMENT_STATUS.PENDING,
+    }),
+    Payment.create({
+      userId: order.userId,
+      orderId: order._id,
+      provider,
+      checkoutSessionId: payment.sessionId,
+      amount: order.total,
+      currency: order.currency,
+      status: PAYMENT_STATUS.PENDING,
+    }),
+  ]);
+  return {
+    order: toPlain(order),
+    checkoutUrl: payment.checkoutUrl,
+    transaction: toPlain(transaction),
+    payment: toPlain(paymentRecord),
+  };
 }
 
 async function managerStoreIds(userId: string): Promise<string[]> {
@@ -158,7 +180,7 @@ export async function getOrder(orderId: string, userId: string, role: string): P
   return toPlain(order);
 }
 
-async function assertOrderAccess(order: IOrder, userId: string, role: string): Promise<void> {
+export async function assertOrderAccess(order: IOrder, userId: string, role: string): Promise<void> {
   if (role === 'admin') return;
   if (role === 'customer' && order.userId.toString() === userId) return;
   if (role === 'store_manager') {

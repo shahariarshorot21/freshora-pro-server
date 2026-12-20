@@ -34,3 +34,26 @@ export async function sslCommerzIpn(req: Request, res: Response): Promise<void> 
   await paymentService.verifySslCommerzPayment(payload);
   sendResponse(res, { statusCode: 200, message: 'IPN processed' });
 }
+
+function actor(req: Request): { userId: string; role: string } {
+  if (!req.user) throw AppError.unauthorized();
+  return { userId: req.user.userId, role: req.user.role };
+}
+
+export async function listPayments(req: Request, res: Response): Promise<void> {
+  const { userId, role } = actor(req);
+  const data = await paymentService.listPayments(userId, role);
+  sendResponse(res, { statusCode: 200, message: 'Payment history retrieved', data, meta: { total: data.length } });
+}
+
+export async function paymentStatus(req: Request, res: Response): Promise<void> {
+  const { userId, role } = actor(req);
+  const data = await paymentService.getPaymentStatus(String(req.params.orderId), userId, role);
+  sendResponse(res, { statusCode: 200, message: 'Payment status retrieved', data });
+}
+
+export async function paymentById(req: Request, res: Response): Promise<void> {
+  const { userId, role } = actor(req);
+  const data = await paymentService.getPaymentById(String(req.params.paymentId), userId, role);
+  sendResponse(res, { statusCode: 200, message: 'Payment retrieved', data });
+}

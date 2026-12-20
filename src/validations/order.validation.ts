@@ -32,7 +32,7 @@ export const cancelOrderSchema = z.object({
 export const updateOrderStatusSchema = z.object({
   params: z.object({ orderId: objectId }),
   body: z.object({
-    status: z.enum(['confirmed', 'preparing', 'out_for_delivery', 'delivered']),
+    status: z.enum(['confirmed', 'processing', 'ready_for_delivery', 'out_for_delivery', 'delivered', 'preparing']),
   }),
 });
 
