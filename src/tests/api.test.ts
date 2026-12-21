@@ -60,7 +60,8 @@ describe('GreenBasket backend', () => {
 
   it('validates core request schemas', () => {
     expect(registerSchema.safeParse({ body: { name: 'Buyer', email: 'buyer@example.com', password: 'strongpass' } }).success).toBe(true);
-    expect(registerSchema.safeParse({ body: { name: 'Manager', email: 'manager@example.com', password: 'strongpass', role: 'store_manager' } }).success).toBe(false);
+    expect(registerSchema.safeParse({ body: { name: 'Manager', email: 'manager@example.com', password: 'strongpass', role: 'store_manager' } }).success).toBe(true);
+    expect(registerSchema.safeParse({ body: { name: 'Admin', email: 'admin@example.com', password: 'strongpass', role: 'admin' } }).success).toBe(false);
     expect(createProductSchema.safeParse({
       body: {
         storeId: '507f1f77bcf86cd799439011',

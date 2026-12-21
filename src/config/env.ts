@@ -1,3 +1,4 @@
+
 import dotenv from 'dotenv';
 import { z } from 'zod';
 
@@ -51,7 +52,10 @@ const envSchema = z.object({
 const parsed = envSchema.safeParse(process.env);
 
 if (!parsed.success) {
-  const issues = parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('\n');
+  const issues = parsed.error.issues
+    .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+    .join('\n');
+
   throw new Error(`Invalid environment configuration:\n${issues}`);
 }
 
@@ -64,10 +68,14 @@ export default {
   betterAuthSecret: env.BETTER_AUTH_SECRET ?? env.JWT_ACCESS_SECRET,
   betterAuthUrl: env.BETTER_AUTH_URL ?? env.SERVER_URL ?? `http://localhost:${env.PORT}`,
   cloudinaryConfigured: Boolean(
-    env.CLOUDINARY_CLOUD_NAME && env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET,
+    env.CLOUDINARY_CLOUD_NAME &&
+    env.CLOUDINARY_API_KEY &&
+    env.CLOUDINARY_API_SECRET
   ),
   stripeConfigured: Boolean(env.STRIPE_SECRET_KEY),
-  sslCommerzConfigured: Boolean(env.SSLCOMMERZ_STORE_ID && env.SSLCOMMERZ_STORE_PASSWORD),
+  sslCommerzConfigured: Boolean(
+    env.SSLCOMMERZ_STORE_ID && env.SSLCOMMERZ_STORE_PASSWORD
+  ),
   googleOAuthConfigured: Boolean(env.GOOGLE_CLIENT_ID),
   geminiConfigured: Boolean(env.GEMINI_API_KEY),
 };

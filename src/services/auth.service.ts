@@ -81,23 +81,37 @@ async function loadUser(userId: string): Promise<UserDocument> {
   return user;
 }
 
+const PUBLIC_REGISTRATION_ROLES = new Set<Role>([ROLES.CUSTOMER, ROLES.STORE_MANAGER]);
+
+function resolvePublicRegistrationRole(role: unknown): Role {
+  return typeof role === 'string' && PUBLIC_REGISTRATION_ROLES.has(role as Role)
+    ? role as Role
+    : ROLES.CUSTOMER;
+}
+
 export async function registerUser(input: {
   name: string;
   email: string;
   password: string;
   phone?: string;
+  role?: Role;
 }): Promise<AuthResult> {
+  const role = resolvePublicRegistrationRole(input.role);
   const result = await getBetterAuth().api.signUpEmail({
     body: {
       name: input.name,
       email: input.email,
       password: input.password,
       phone: input.phone,
-      role: ROLES.CUSTOMER,
+      role,
     },
     returnHeaders: true,
   }) as unknown as AuthCallResult<{ token: string | null; user: { id: string } }>;
   const user = await loadUser(result.response.user.id);
+  if (user.role !== role) {
+    await User.updateOne({ _id: user._id }, { $set: { role } });
+    user.role = role;
+  }
   return {
     user: sanitizeUser(user),
     tokens: issueTokens(user),
