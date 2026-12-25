@@ -3,6 +3,7 @@ import Stripe from 'stripe';
 import env from '../config/env.js';
 import { AppError } from '../errors/AppError.js';
 import { PAYMENT_PROVIDERS, type PaymentProvider } from '../constants/index.js';
+import { User } from '../models/User.js';
 import type { IOrder } from '../interfaces/catalog.interface.js';
 import { asPlainRecord } from './plain.js';
 
@@ -20,11 +21,17 @@ export function sslCommerzBaseUrl(): string {
     : 'https://securepay.sslcommerz.com';
 }
 
+function isProviderConfigured(provider: PaymentProvider): boolean {
+  if (provider === PAYMENT_PROVIDERS.STRIPE) return env.stripeConfigured;
+  if (provider === PAYMENT_PROVIDERS.SSLCOMMERZ) return env.sslCommerzConfigured;
+  return false;
+}
+
 export function getPaymentProvider(requested: PaymentProvider): PaymentProvider {
-  if (requested === PAYMENT_PROVIDERS.STRIPE && !env.stripeConfigured) {
+  if (requested === PAYMENT_PROVIDERS.STRIPE && !env.stripeConfigured && !env.mockPaymentEnabled) {
     throw AppError.badRequest('Stripe payments are unavailable', 'STRIPE_UNAVAILABLE');
   }
-  if (requested === PAYMENT_PROVIDERS.SSLCOMMERZ && !env.sslCommerzConfigured) {
+  if (requested === PAYMENT_PROVIDERS.SSLCOMMERZ && !env.sslCommerzConfigured && !env.mockPaymentEnabled) {
     throw AppError.badRequest('SSLCommerz payments are unavailable', 'SSLCOMMERZ_UNAVAILABLE');
   }
   return requested;
@@ -38,6 +45,14 @@ export interface PaymentInitiation {
 }
 
 export async function initiatePayment(order: IOrder, provider: PaymentProvider): Promise<PaymentInitiation> {
+  const clientBaseUrl = env.CLIENT_URL.split(',')[0].trim();
+
+  if (!isProviderConfigured(provider) && env.mockPaymentEnabled) {
+    const sessionId = `mock_${provider}_${order._id.toString()}`;
+    const checkoutUrl = `${clientBaseUrl}/payment/success?provider=${provider}&orderId=${order._id.toString()}&session_id=${sessionId}&mock=1`;
+    return { checkoutUrl, reference: sessionId, sessionId, provider };
+  }
+
   if (provider === PAYMENT_PROVIDERS.STRIPE) {
     const session = await stripe().checkout.sessions.create({
       mode: 'payment',
@@ -49,31 +64,33 @@ export async function initiatePayment(order: IOrder, provider: PaymentProvider):
           price_data: {
             currency: 'bdt',
             unit_amount: Math.round(order.total * 100),
-            product_data: { name: `GreenBasket order ${order.orderNumber}` },
+            product_data: { name: `FresHora order ${order.orderNumber}` },
           },
         },
       ],
       metadata: { orderId: order._id.toString(), orderNumber: order.orderNumber },
-      success_url: `${env.STRIPE_SUCCESS_URL ?? `${env.CLIENT_URL}/payment/success`}?session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: env.STRIPE_CANCEL_URL ?? `${env.CLIENT_URL}/payment/cancel`,
+      success_url: `${env.STRIPE_SUCCESS_URL ?? `${clientBaseUrl}/payment/success`}?session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: env.STRIPE_CANCEL_URL ?? `${clientBaseUrl}/payment/cancel`,
     });
     if (!session.url) throw AppError.internal('Stripe checkout URL unavailable', 'STRIPE_URL_MISSING');
     return { checkoutUrl: session.url, reference: session.id, sessionId: session.id, provider };
   }
 
   const base = sslCommerzBaseUrl();
+  const delivery = asPlainRecord(order.deliveryAddress);
+  const customer = await User.findById(order.userId).select('name email').lean();
   const form: Record<string, string> = {
     store_id: env.SSLCOMMERZ_STORE_ID ?? '',
     store_passwd: env.SSLCOMMERZ_STORE_PASSWORD ?? '',
     total_amount: order.total.toFixed(2),
     currency: 'BDT',
     tran_id: order._id.toString(),
-    success_url: env.SSLCOMMERZ_SUCCESS_URL ?? `${env.CLIENT_URL}/payment/success`,
-    fail_url: env.SSLCOMMERZ_FAIL_URL ?? `${env.CLIENT_URL}/payment/fail`,
-    cancel_url: env.SSLCOMMERZ_CANCEL_URL ?? `${env.CLIENT_URL}/payment/cancel`,
+    success_url: env.SSLCOMMERZ_SUCCESS_URL ?? `${clientBaseUrl}/payment/success`,
+    fail_url: env.SSLCOMMERZ_FAIL_URL ?? `${clientBaseUrl}/payment/fail`,
+    cancel_url: env.SSLCOMMERZ_CANCEL_URL ?? `${clientBaseUrl}/payment/cancel`,
     ipn_url: `${env.SERVER_URL ?? `http://localhost:${env.PORT}`}/api/v1/payments/sslcommerz/ipn`,
-    cus_name: String((order.deliveryAddress as Record<string, unknown>).fullName ?? 'Customer'),
-    cus_email: 'customer@greenbasket.local',
+    cus_name: customer?.name || String(delivery.fullName ?? 'Customer'),
+    cus_email: String(delivery.email ?? customer?.email ?? 'customer@freshora.local'),
     cus_phone: order.contactPhone,
     cus_add1: String((order.deliveryAddress as Record<string, unknown>).line1 ?? ''),
     cus_city: String((order.deliveryAddress as Record<string, unknown>).city ?? ''),

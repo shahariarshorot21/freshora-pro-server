@@ -20,6 +20,11 @@ export async function list(req: Request, res: Response): Promise<void> {
   sendResponse(res, { statusCode: 200, message: 'Stores retrieved', data: result.stores, meta: result.meta });
 }
 
+export async function getMine(req: Request, res: Response): Promise<void> {
+  const { userId } = actor(req);
+  sendResponse(res, { statusCode: 200, message: 'Stores retrieved', data: await service.getMyStores(userId) });
+}
+
 export async function getById(req: Request, res: Response): Promise<void> {
   sendResponse(res, { statusCode: 200, message: 'Store retrieved', data: await service.getStoreById(String(req.params.storeId)) });
 }

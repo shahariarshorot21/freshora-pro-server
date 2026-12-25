@@ -6,7 +6,7 @@ import { getPagination, getSort, type PaginationOptions } from '../utils/paginat
 import { createSlug, uniqueSlug } from '../utils/slug.js';
 import type { UploadedAsset } from '../utils/cloudinary.js';
 import { deleteImage } from '../utils/cloudinary.js';
-import { toPlain, toPlainArray, toPlainLean } from '../utils/toPlain.js';
+import { toPlain, toPlainArray, toPlainLean, toPlainLeanArray } from '../utils/toPlain.js';
 
 interface StoreInput {
   name: string;
@@ -163,4 +163,44 @@ export async function generateUniqueStoreSlug(value: string): Promise<string> {
   let candidate = uniqueSlug(value);
   while (await Store.exists({ slug: candidate })) candidate = uniqueSlug(value);
   return candidate;
+}
+
+export async function getMyStores(userId: string): Promise<Record<string, unknown>[]> {
+  let stores = await Store.find({ managerId: userId }).sort({ createdAt: -1 }).lean();
+  if (stores.length > 0) {
+    return toPlainLeanArray(stores);
+  }
+
+  const manager = await User.findById(userId);
+  if (!manager || manager.role !== ROLES.STORE_MANAGER) {
+    return [];
+  }
+
+  const baseName = `${manager.name || 'Manager'} Store`;
+  const slug = await generateUniqueStoreSlug(baseName);
+  const created = await Store.create({
+    name: baseName,
+    slug,
+    description: 'Auto-created store for manager.',
+    managerId: manager._id,
+    address: {
+      line1: 'Not set',
+      city: 'Dhaka',
+      country: 'Bangladesh',
+    },
+    contact: {
+      phone: '0000000000',
+      email: manager.email,
+    },
+    isActive: true,
+    isApproved: true,
+  });
+
+  if (!manager.managedStores.some((id) => id.toString() === created._id.toString())) {
+    manager.managedStores.push(created._id);
+    await manager.save();
+  }
+
+  stores = await Store.find({ managerId: userId }).sort({ createdAt: -1 }).lean();
+  return toPlainLeanArray(stores);
 }

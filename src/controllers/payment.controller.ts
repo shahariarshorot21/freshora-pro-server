@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { AppError } from '../errors/AppError.js';
+import { PAYMENT_STATUS } from '../constants/index.js';
 import * as paymentService from '../services/payment.service.js';
 import { verifyStripeWebhook } from '../utils/payment.js';
 import { sendResponse } from '../utils/sendResponse.js';
@@ -24,7 +25,33 @@ export async function stripeWebhook(req: Request, res: Response): Promise<void> 
     if (sessionId) await paymentService.verifyStripeCheckout(sessionId);
   }
 
+  if (event.type === 'checkout.session.expired') {
+    const sessionId = typeof asPlainRecord(event.data.object).id === 'string'
+      ? String(asPlainRecord(event.data.object).id)
+      : '';
+    if (sessionId) await paymentService.verifyStripeUnpaidSession(sessionId, PAYMENT_STATUS.CANCELLED);
+  }
+
+  if (event.type === 'checkout.session.async_payment_failed') {
+    const session = asPlainRecord(event.data.object);
+    if (session.payment_status === 'paid') {
+      sendResponse(res, { statusCode: 200, message: 'Webhook received; session already paid' });
+      return;
+    }
+    const sessionId = typeof session.id === 'string' ? session.id : '';
+    if (sessionId) await paymentService.verifyStripeUnpaidSession(sessionId, PAYMENT_STATUS.FAILED);
+  }
+
   sendResponse(res, { statusCode: 200, message: 'Webhook received' });
+}
+
+export async function configuredProviders(req: Request, res: Response): Promise<void> {
+  void req;
+  sendResponse(res, {
+    statusCode: 200,
+    message: 'Configured payment providers retrieved',
+    data: { providers: paymentService.configuredPaymentProviders() },
+  });
 }
 
 export async function sslCommerzIpn(req: Request, res: Response): Promise<void> {

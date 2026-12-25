@@ -24,7 +24,7 @@ export async function getCart(userId: string): Promise<Record<string, unknown>> 
 }
 
 export async function addToCart(userId: string, productId: string, quantity: number): Promise<Record<string, unknown>> {
-  const product = await Product.findOne({ _id: productId, isActive: true });
+  const product = await Product.findOne({ _id: productId, isActive: true, approvalStatus: 'approved' });
   if (!product) throw AppError.notFound('Product not available', 'PRODUCT_NOT_FOUND');
   const store = await Store.findOne({ _id: product.storeId, isActive: true, isApproved: true });
   if (!store) throw AppError.notFound('Store not available', 'STORE_NOT_FOUND');

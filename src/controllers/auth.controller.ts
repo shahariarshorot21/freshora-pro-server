@@ -1,4 +1,4 @@
-import type { Request, Response } from 'express';
+﻿import type { Request, Response } from 'express';
 import * as authService from '../services/auth.service.js';
 import { sendResponse } from '../utils/sendResponse.js';
 import { AppError } from '../errors/AppError.js';
@@ -31,8 +31,12 @@ export async function googleLogin(req: Request, res: Response): Promise<void> {
 }
 
 export async function logout(req: Request, res: Response): Promise<void> {
-  const cookies = await authService.logoutUser(req.headers);
-  applySessionCookies(res, cookies);
+  try {
+    const cookies = await authService.logoutUser(req.headers);
+    applySessionCookies(res, cookies);
+  } catch {
+    // Token-based clients may not have a Better Auth session cookie; logout is still successful client-side.
+  }
   sendResponse(res, { statusCode: 200, message: 'Logged out', data: { success: true } });
 }
 
@@ -74,6 +78,6 @@ export async function updateUser(req: Request, res: Response): Promise<void> {
   sendResponse(res, {
     statusCode: 200,
     message: 'User updated',
-    data: await authService.updateUserByAdmin(String(req.params.userId), req.body),
+    data: await authService.updateUserByAdmin(String(req.params.userId), req.body, req.user?.userId),
   });
 }

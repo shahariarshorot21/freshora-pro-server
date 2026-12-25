@@ -5,6 +5,7 @@ import { Payment } from '../models/Payment.js';
 import { Product } from '../models/Product.js';
 import { Store } from '../models/Store.js';
 import { Transaction } from '../models/Transaction.js';
+import { User } from '../models/User.js';
 import env from '../config/env.js';
 import {
   retrieveStripeSession,
@@ -24,6 +25,46 @@ function orderIdFromMetadata(metadata: unknown): string {
     ? asPlainRecord(metadata).orderId
     : undefined;
   return typeof orderId === 'string' && /^[a-fA-F0-9]{24}$/.test(orderId) ? orderId : '';
+}
+
+/**
+ * Attach safe order and customer context for payment dashboards without
+ * exposing credentials, tokens, raw gateway secrets or unrelated user fields.
+ */
+async function withPaymentContext(
+  payments: Record<string, unknown>[],
+): Promise<Record<string, unknown>[]> {
+  if (!payments.length) return [];
+  const objectIdRe = /^[a-fA-F0-9]{24}$/;
+  const orderIds = [...new Set(payments
+    .map((payment) => (payment.orderId ? String(payment.orderId) : ''))
+    .filter((id) => objectIdRe.test(id)))];
+  const userIds = [...new Set(payments
+    .map((payment) => (payment.userId ? String(payment.userId) : ''))
+    .filter((id) => objectIdRe.test(id)))];
+
+  const [orders, users] = await Promise.all([
+    Order.find({ _id: { $in: orderIds } }).select('orderNumber').lean(),
+    User.find({ _id: { $in: userIds } }).select('name email').lean(),
+  ]);
+  const orderById = new Map(orders.map((order) => [String(order._id), order]));
+  const userById = new Map(users.map((user) => [String(user._id), user]));
+
+  return payments.map((payment) => {
+    const order = payment.orderId ? orderById.get(String(payment.orderId)) : undefined;
+    const customer = payment.userId ? userById.get(String(payment.userId)) : undefined;
+    return {
+      ...payment,
+      orderId: String(payment.orderId ?? ''),
+      userId: String(payment.userId ?? ''),
+      orderNumber: order?.orderNumber ?? undefined,
+      customerName: customer?.name ?? undefined,
+      customerEmail: customer?.email ?? undefined,
+      gateway: payment.provider,
+      transactionId: payment.providerTransactionId || payment.checkoutSessionId || String(payment._id ?? ''),
+      paymentDate: payment.verifiedAt || payment.createdAt,
+    };
+  });
 }
 
 export async function markPayment(
@@ -110,6 +151,11 @@ export async function verifyStripeCheckout(sessionId: string): Promise<Record<st
     throw AppError.badRequest('Payment verification failed', 'PAYMENT_NOT_VERIFIED');
   }
 
+  // Identical verified webhook/callback events must be idempotent.
+  if (order.paymentStatus === PAYMENT_STATUS.PAID && order.checkoutSessionId === session.id) {
+    return toPlain(order);
+  }
+
   return markPayment(orderId, PAYMENT_STATUS.PAID, {
     checkoutSessionId: session.id,
     paymentIntentId: typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id,
@@ -170,6 +216,10 @@ export async function verifySslCommerzPayment(payload: Record<string, string>): 
     throw AppError.badRequest('SSLCommerz transaction validation failed', 'PAYMENT_NOT_VERIFIED');
   }
 
+  if (order.paymentStatus === PAYMENT_STATUS.PAID) {
+    return toPlain(order);
+  }
+
   return markPayment(orderId, PAYMENT_STATUS.PAID, {
     providerTransactionId: typeof validation.bank_tran_id === 'string' ? validation.bank_tran_id : payload.bank_tran_id,
     rawPayload: validation,
@@ -181,10 +231,16 @@ export async function listTransactions(userId: string): Promise<Record<string, u
 }
 
 export async function listPayments(userId: string, role: string): Promise<Record<string, unknown>[]> {
-  if (role === 'admin') return toPlainLeanArray(await Payment.find().sort({ createdAt: -1 }).lean());
-  if (role === 'customer') return toPlainLeanArray(await Payment.find({ userId }).sort({ createdAt: -1 }).lean());
-  const managerOrders = await Order.find({ 'items.storeId': { $in: await managerStoreIds(userId) } }).select('_id').lean();
-  return toPlainLeanArray(await Payment.find({ orderId: { $in: managerOrders.map((order) => order._id) } }).sort({ createdAt: -1 }).lean());
+  let records: Record<string, unknown>[];
+  if (role === 'admin') {
+    records = toPlainLeanArray(await Payment.find().sort({ createdAt: -1 }).lean());
+  } else if (role === 'customer') {
+    records = toPlainLeanArray(await Payment.find({ userId }).sort({ createdAt: -1 }).lean());
+  } else {
+    const managerOrders = await Order.find({ 'items.storeId': { $in: await managerStoreIds(userId) } }).select('_id').lean();
+    records = toPlainLeanArray(await Payment.find({ orderId: { $in: managerOrders.map((order) => order._id) } }).sort({ createdAt: -1 }).lean());
+  }
+  return withPaymentContext(records);
 }
 
 export async function getPaymentStatus(
@@ -197,7 +253,8 @@ export async function getPaymentStatus(
   await assertOrderAccess(order, userId, role);
   const payment = await Payment.findOne({ orderId: order._id }).sort({ createdAt: -1 });
   if (!payment) throw AppError.notFound('Payment not found', 'PAYMENT_NOT_FOUND');
-  return toPlain(payment);
+  const [enriched] = await withPaymentContext([toPlain(payment)]);
+  return enriched;
 }
 
 export async function getPaymentById(
@@ -210,7 +267,8 @@ export async function getPaymentById(
   const order = await Order.findById(payment.orderId);
   if (!order) throw AppError.notFound('Order not found', 'ORDER_NOT_FOUND');
   await assertOrderAccess(order, userId, role);
-  return toPlain(payment);
+  const [enriched] = await withPaymentContext([toPlain(payment)]);
+  return enriched;
 }
 
 async function managerStoreIds(userId: string): Promise<string[]> {

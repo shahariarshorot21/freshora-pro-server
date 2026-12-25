@@ -8,6 +8,7 @@ import * as paymentController from '../controllers/payment.controller.js';
 
 const router = Router();
 
+router.get('/providers', catchAsync(paymentController.configuredProviders));
 router.post('/stripe/webhook', catchAsync(paymentController.stripeWebhook));
 router.post('/sslcommerz/ipn', catchAsync(paymentController.sslCommerzIpn));
 router.all('/success/:orderId', catchAsync(orderController.paymentSuccess));

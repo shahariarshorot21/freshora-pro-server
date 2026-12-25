@@ -1,4 +1,4 @@
-import type { NextFunction, Request, Response } from 'express';
+﻿import type { NextFunction, Request, Response } from 'express';
 import { fromNodeHeaders } from 'better-auth/node';
 import { AppError } from '../errors/AppError.js';
 import { verifyAccessToken } from '../utils/jwt.js';
@@ -16,7 +16,15 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
   try {
     const header = req.headers.authorization;
     if (header?.startsWith('Bearer ')) {
-      req.user = verifyAccessToken(header.slice(7));
+      const payload = verifyAccessToken(header.slice(7));
+      const user = await User.findById(payload.userId).select('isActive role email').lean();
+      if (!user || !user.isActive) throw AppError.unauthorized('Account is inactive', 'INACTIVE_ACCOUNT');
+      req.user = {
+        userId: payload.userId,
+        email: typeof user.email === 'string' ? user.email : payload.email,
+        role: assertRole(user.role),
+        type: 'access',
+      };
       next();
       return;
     }
@@ -31,16 +39,38 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
     if (!user.id || !user.email || user.isActive === false) {
       throw AppError.unauthorized('Account is inactive', 'INACTIVE_ACCOUNT');
     }
+    // Double-check local user record so admin-blocked users are rejected even if Better Auth session lingers.
+    const local = await User.findById(user.id).select('isActive role').lean();
+    if (!local || !local.isActive) throw AppError.unauthorized('Account is inactive', 'INACTIVE_ACCOUNT');
     req.user = {
       userId: user.id,
       email: user.email,
-      role: assertRole(user.role),
+      role: assertRole(local.role ?? user.role),
       type: 'access',
     };
     next();
   } catch (error) {
     next(error);
   }
+}
+
+/**
+ * Populates req.user when a caller supplies credentials, while leaving
+ * unauthenticated public catalog reads working.
+ */
+export async function optionalAuthenticate(req: Request, res: Response, next: NextFunction): Promise<void> {
+  if (!req.headers.authorization && !req.headers.cookie) {
+    next();
+    return;
+  }
+  await authenticate(req, res, (err?: unknown) => {
+    if (err) {
+      delete req.user;
+      next();
+      return;
+    }
+    next();
+  });
 }
 
 export function authorize(...roles: Role[]) {

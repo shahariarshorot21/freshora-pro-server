@@ -1,6 +1,8 @@
 import type { Request, Response } from 'express';
 import { AppError } from '../errors/AppError.js';
-import { PAYMENT_STATUS } from '../constants/index.js';
+import env from '../config/env.js';
+import { PAYMENT_STATUS, type PaymentStatus } from '../constants/index.js';
+import { Order } from '../models/Order.js';
 import * as cartService from '../services/cart.service.js';
 import * as orderService from '../services/order.service.js';
 import * as paymentService from '../services/payment.service.js';
@@ -120,8 +122,38 @@ export async function verifyStripeSession(req: Request, res: Response): Promise<
   sendResponse(res, { statusCode: 200, message: 'Payment verified', data });
 }
 
+/**
+ * Local development callback for orders created through ALLOW_MOCK_PAYMENT.
+ * Never active in production and validates the exact checkout session id.
+ */
+async function handleMockCallback(
+  payload: Record<string, string>,
+  status: PaymentStatus,
+): Promise<Record<string, unknown> | null> {
+  if (payload.mock !== '1' || !env.mockPaymentEnabled) return null;
+  const orderId = payload.orderId;
+  if (!orderId || !/^[a-fA-F0-9]{24}$/.test(orderId)) {
+    throw AppError.badRequest('Invalid mock order id', 'INVALID_ORDER_ID');
+  }
+  const order = await Order.findById(orderId);
+  if (!order || !order.checkoutSessionId || order.checkoutSessionId !== payload.session_id) {
+    throw AppError.badRequest('Invalid mock payment session', 'INVALID_SESSION');
+  }
+  return paymentService.markPayment(orderId, status, {
+    checkoutSessionId: order.checkoutSessionId,
+    providerTransactionId: order.checkoutSessionId,
+    failureReason: status === PAYMENT_STATUS.PAID ? undefined : `Mock payment ${status}`,
+  });
+}
+
 export async function paymentSuccess(req: Request, res: Response): Promise<void> {
   const payload = callbackPayload(req);
+
+  const mockResult = await handleMockCallback(payload, PAYMENT_STATUS.PAID);
+  if (mockResult) {
+    sendResponse(res, { statusCode: 200, message: 'Mock payment verified', data: mockResult });
+    return;
+  }
 
   if (payload.session_id) {
     const data = await paymentService.verifyStripeCheckout(payload.session_id);
@@ -145,6 +177,11 @@ async function recordProviderStatus(
   message: string,
 ): Promise<void> {
   const payload = callbackPayload(req);
+  const mockResult = await handleMockCallback(payload, status);
+  if (mockResult) {
+    sendResponse(res, { statusCode: 200, message: `Mock payment ${status} recorded`, data: mockResult });
+    return;
+  }
   let data: Record<string, unknown>;
 
   if (payload.session_id) {

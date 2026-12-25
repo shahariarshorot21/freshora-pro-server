@@ -9,7 +9,7 @@ const paymentSchema = new Schema<IPayment>(
     provider: { type: String, required: true, index: true },
     providerTransactionId: { type: String, index: true },
     paymentIntentId: { type: String, index: true },
-    checkoutSessionId: { type: String, index: true },
+    checkoutSessionId: { type: String },
     amount: { type: Number, required: true, min: 0 },
     currency: { type: String, default: 'BDT', uppercase: true, trim: true },
     status: { type: String, enum: Object.values(PAYMENT_STATUS), default: PAYMENT_STATUS.PENDING, index: true },

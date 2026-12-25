@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import request from 'supertest';
 import app from '../app.js';
+import env from '../config/env.js';
 import { verifySslCommerzIpn } from '../utils/payment.js';
 
 function md5(value: string): string {
@@ -34,6 +35,29 @@ describe('payment callback security', () => {
       const response = await request(app).post(`/api/v1/payments/${path}`).send({ orderId: '507f1f77bcf86cd799439011' });
       expect(response.status).toBe(400);
       expect(response.body.code).toBe('UNVERIFIED_CALLBACK');
+    }
+  });
+
+  it('exposes configured provider names without secrets and requires signed Stripe webhooks', async () => {
+    const providers = await request(app).get('/api/v1/payments/providers');
+    expect(providers.status).toBe(200);
+    expect(Array.isArray(providers.body.data.providers)).toBe(true);
+    for (const provider of providers.body.data.providers) {
+      expect(['stripe', 'sslcommerz']).toContain(provider);
+    }
+    expect(JSON.stringify(providers.body)).not.toMatch(/sk_(test|live)_|store_passwd/i);
+
+    const originalSecret = env.STRIPE_WEBHOOK_SECRET;
+    env.STRIPE_WEBHOOK_SECRET = 'whsec_dummy_for_signature_test';
+    try {
+      const webhook = await request(app)
+        .post('/api/v1/payments/stripe/webhook')
+        .set('stripe-signature', 'invalid')
+        .send({ type: 'checkout.session.completed' });
+      expect(webhook.status).toBe(401);
+      expect(webhook.body.code).toBe('INVALID_SIGNATURE');
+    } finally {
+      env.STRIPE_WEBHOOK_SECRET = originalSecret;
     }
   });
 });

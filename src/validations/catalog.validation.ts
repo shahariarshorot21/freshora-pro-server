@@ -35,6 +35,14 @@ export const createProductSchema = z.object({
     lowStockThreshold: z.number().int().nonnegative().optional(),
     isActive: z.boolean().optional(),
     isFeatured: z.boolean().optional(),
+    approvalStatus: z.enum(['pending', 'approved', 'rejected']).optional(),
+  }),
+});
+
+export const setProductApprovalSchema = z.object({
+  params: z.object({ productId: objectId }),
+  body: z.object({
+    approvalStatus: z.enum(['pending', 'approved', 'rejected']),
   }),
 });
 
@@ -54,5 +62,7 @@ export const productQuerySchema = z.object({
     maxPrice: z.coerce.number().nonnegative().optional(),
     isFeatured: z.enum(['true', 'false']).optional(),
     inStock: z.enum(['true', 'false']).optional(),
+    approvalStatus: z.enum(['pending', 'approved', 'rejected']).optional(),
+    scope: z.enum(['all', 'store']).optional(),
   }),
 });

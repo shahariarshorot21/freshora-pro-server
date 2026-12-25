@@ -48,6 +48,14 @@ export async function adminDashboard(): Promise<Record<string, unknown>> {
     ]),
     Order.find().sort({ createdAt: -1 }).limit(10).lean(),
   ]);
+  const customers = await User.find({
+    _id: { $in: [...new Set(recentOrders.map((order) => String(order.userId)))] },
+  }).select('name email phone').lean();
+  const customerById = new Map(customers.map((user) => [String(user._id), {
+    name: user.name,
+    email: user.email,
+    ...(user.phone ? { phone: user.phone } : {}),
+  }]));
 
   const byRole: Record<string, number> = {};
   for (const item of userStats[0]?.byRole ?? []) {
@@ -61,7 +69,10 @@ export async function adminDashboard(): Promise<Record<string, unknown>> {
     sales,
     revenue: revenue[0] ?? { grossRevenue: 0, averageOrderValue: 0, orders: 0 },
     topStores,
-    recentOrders,
+    recentOrders: recentOrders.map((order) => ({
+      ...order,
+      customer: customerById.get(String(order.userId)) ?? null,
+    })),
   };
 }
 

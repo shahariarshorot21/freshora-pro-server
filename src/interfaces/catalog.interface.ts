@@ -1,4 +1,5 @@
 import type { Types } from 'mongoose';
+import type { ProductApprovalStatus } from '../constants/index.js';
 
 export interface ICategory {
   _id: Types.ObjectId;
@@ -29,6 +30,7 @@ export interface IProduct {
   lowStockThreshold: number;
   isActive: boolean;
   isFeatured: boolean;
+  approvalStatus: ProductApprovalStatus;
   ratingAverage: number;
   ratingCount: number;
   soldCount: number;

@@ -16,12 +16,21 @@ export async function create(req: Request, res: Response): Promise<void> {
 }
 
 export async function list(req: Request, res: Response): Promise<void> {
-  const result = await service.listProducts(req.query);
+  const result = await service.listProducts(req.query, req.user?.role, req.user?.userId);
   sendResponse(res, { statusCode: 200, message: 'Products retrieved', data: result.products, meta: result.meta });
 }
 
 export async function getById(req: Request, res: Response): Promise<void> {
-  sendResponse(res, { statusCode: 200, message: 'Product retrieved', data: await service.getProduct(String(req.params.productId)) });
+  sendResponse(res, { statusCode: 200, message: 'Product retrieved', data: await service.getProduct(String(req.params.productId), req.user?.role, req.user?.userId) });
+}
+
+export async function setApprovalStatus(req: Request, res: Response): Promise<void> {
+  const { role, userId } = actor(req);
+  sendResponse(res, {
+    statusCode: 200,
+    message: 'Product approval status updated',
+    data: await service.setProductApprovalStatus(String(req.params.productId), req.body.approvalStatus, role, userId),
+  });
 }
 
 export async function update(req: Request, res: Response): Promise<void> {

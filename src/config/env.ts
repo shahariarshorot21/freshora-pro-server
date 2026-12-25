@@ -1,4 +1,3 @@
-
 import dotenv from 'dotenv';
 import { z } from 'zod';
 
@@ -40,6 +39,7 @@ const envSchema = z.object({
   SSLCOMMERZ_SUCCESS_URL: z.string().url().optional(),
   SSLCOMMERZ_FAIL_URL: z.string().url().optional(),
   SSLCOMMERZ_CANCEL_URL: z.string().url().optional(),
+  ALLOW_MOCK_PAYMENT: z.enum(['true', 'false']).default('false'),
   GEMINI_API_KEY: z.string().optional(),
   GEMINI_MODEL: z.string().default('gemini-2.0-flash'),
   CLIENT_URL: urlListSchema.default('http://localhost:3000'),
@@ -76,6 +76,7 @@ export default {
   sslCommerzConfigured: Boolean(
     env.SSLCOMMERZ_STORE_ID && env.SSLCOMMERZ_STORE_PASSWORD
   ),
+  mockPaymentEnabled: env.NODE_ENV !== 'production' && env.ALLOW_MOCK_PAYMENT === 'true',
   googleOAuthConfigured: Boolean(env.GOOGLE_CLIENT_ID),
   geminiConfigured: Boolean(env.GEMINI_API_KEY),
 };

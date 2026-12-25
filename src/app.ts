@@ -16,15 +16,22 @@ app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(helmet());
 app.use(cors({ origin: env.CLIENT_URL.split(',').map((url) => url.trim()), credentials: true }));
-app.use(rateLimit({
-  windowMs: env.RATE_LIMIT_WINDOW_MS,
-  limit: env.RATE_LIMIT_MAX,
-  standardHeaders: 'draft-7',
-  legacyHeaders: false,
-  message: { success: false, statusCode: 429, message: 'Too many requests, please try again later', data: null },
-}));
+app.use(
+  rateLimit({
+    windowMs: env.RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000,
+    limit: env.NODE_ENV === 'development' ? 2000 : env.RATE_LIMIT_MAX || 200,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    message: {
+      success: false,
+      statusCode: 429,
+      message: 'Too many requests, please try again later',
+      data: null,
+    },
+  }),
+);
 
-// Better Auth owns its request body parsing; mount before Express body parsers.
+
 const betterAuthHandler = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     await toNodeHandler(getBetterAuth().handler)(req, res);

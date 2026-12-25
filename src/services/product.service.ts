@@ -1,5 +1,5 @@
 import { AppError } from '../errors/AppError.js';
-import { ROLES, type Role } from '../constants/index.js';
+import { PRODUCT_APPROVAL_STATUS, ROLES, type ProductApprovalStatus, type Role } from '../constants/index.js';
 import { Category } from '../models/Category.js';
 import { Product } from '../models/Product.js';
 import { Store } from '../models/Store.js';
@@ -7,22 +7,24 @@ import { getPagination, getSort, type PaginationOptions } from '../utils/paginat
 import { createSlug } from '../utils/slug.js';
 import { deleteImages, type UploadedAsset } from '../utils/cloudinary.js';
 import { toPlain, toPlainArray, toPlainLean } from '../utils/toPlain.js';
+import { getMyStores } from './store.service.js';
 
 export interface ProductInput {
-  storeId: string;
+  storeId?: string;
   categoryId: string;
   name: string;
   slug?: string;
   description?: string;
-  sku: string;
+  sku?: string;
   imageUrls?: string[];
   price: number;
   compareAtPrice?: number;
   unit?: string;
-  stock: number;
+  stock?: number;
   lowStockThreshold?: number;
   isActive?: boolean;
   isFeatured?: boolean;
+  approvalStatus?: ProductApprovalStatus;
 }
 
 export interface ProductQuery extends PaginationOptions {
@@ -33,13 +35,16 @@ export interface ProductQuery extends PaginationOptions {
   maxPrice?: number;
   isFeatured?: string;
   inStock?: string;
+  approvalStatus?: string;
+  scope?: string;
 }
 
-function assertOwner(role: Role, userId: string, managerId: string): void {
+function assertOwner(role: Role, userId: string, managerId: string, storeActive = true): void {
   if (role === ROLES.ADMIN) return;
   if (role !== ROLES.STORE_MANAGER || managerId !== userId) {
     throw AppError.forbidden('You can only manage products in your own store', 'PRODUCT_ACCESS_DENIED');
   }
+  if (!storeActive) throw AppError.forbidden('This store is currently blocked', 'STORE_BLOCKED');
 }
 
 async function ensureReferences(storeId: string, categoryId: string): Promise<void> {
@@ -48,29 +53,72 @@ async function ensureReferences(storeId: string, categoryId: string): Promise<vo
 }
 
 export async function createProduct(input: ProductInput, role: Role, userId: string): Promise<Record<string, unknown>> {
-  await ensureReferences(input.storeId, input.categoryId);
-  const store = await Store.findById(input.storeId);
-  if (!store) throw AppError.notFound('Store not found', 'STORE_NOT_FOUND');
-  assertOwner(role, userId, store.managerId.toString());
+  let targetStoreId = input.storeId;
+  if (!targetStoreId && role === ROLES.STORE_MANAGER) {
+    const myStores = await getMyStores(userId);
+    targetStoreId = String(myStores[0]?._id ?? '');
+  }
+  if (!targetStoreId) {
+    throw AppError.badRequest('storeId is required', 'STORE_REQUIRED');
+  }
 
-  const slug = createSlug(input.slug ?? input.name);
-  if (await Product.exists({ storeId: input.storeId, slug })) throw AppError.conflict('Product slug exists in this store', 'PRODUCT_SLUG_EXISTS');
+  await ensureReferences(targetStoreId, input.categoryId);
+  const store = await Store.findById(targetStoreId);
+  if (!store) throw AppError.notFound('Store not found', 'STORE_NOT_FOUND');
+  assertOwner(role, userId, store.managerId.toString(), store.isActive !== false);
+
+  const baseSlug = createSlug(input.slug ?? input.name);
+  const slug = (await Product.exists({ storeId: targetStoreId, slug: baseSlug }))
+    ? `${baseSlug}-${Date.now().toString(36)}`
+    : baseSlug;
+  const sku = (input.sku?.trim() || `PRD-${Date.now().toString(36).toUpperCase()}`).toUpperCase();
+  if (await Product.exists({ sku })) throw AppError.conflict('SKU already exists', 'SKU_EXISTS');
+
+  // Manager submissions always start pending; only an admin can approve a product.
+  const approvalStatus = role === ROLES.ADMIN
+    ? (input.approvalStatus ?? PRODUCT_APPROVAL_STATUS.APPROVED)
+    : PRODUCT_APPROVAL_STATUS.PENDING;
   const product = await Product.create({
     ...input,
+    storeId: targetStoreId,
+    sku,
     slug,
+    stock: input.stock ?? 50,
+    approvalStatus,
+    isFeatured: role === ROLES.ADMIN ? Boolean(input.isFeatured) : false,
     images: (input.imageUrls ?? []).map((url) => ({ url })),
     unit: input.unit ?? 'pcs',
   });
   return toPlain(product);
 }
 
-export async function listProducts(query: ProductQuery): Promise<{
+export async function listProducts(
+  query: ProductQuery,
+  role?: Role,
+  userId?: string,
+): Promise<{
   products: Record<string, unknown>[];
   meta: Record<string, number>;
 }> {
   const { page, limit, skip } = getPagination(query);
-  const filter: Record<string, unknown> = { isActive: true };
-  if (query.search) filter.$text = { $search: query.search };
+  const filter: Record<string, unknown> = {};
+  const isAdmin = role === ROLES.ADMIN;
+  const isManager = role === ROLES.STORE_MANAGER;
+
+  if (isAdmin && query.scope === 'all') {
+    // Admin product management sees every product, including pending/rejected.
+  } else if (isManager && query.scope === 'store') {
+    if (!userId) throw AppError.unauthorized();
+    const stores = await Store.find({ managerId: userId }).select('_id').lean();
+    filter.storeId = { $in: stores.map((store) => store._id) };
+  } else {
+    // Public Shop and unauthenticated reads only show admin-approved, active products.
+    filter.approvalStatus = PRODUCT_APPROVAL_STATUS.APPROVED;
+    filter.isActive = true;
+  }
+
+  if (query.approvalStatus) filter.approvalStatus = query.approvalStatus;
+  if (query.search) filter.$text = {$search: query.search };
   if (query.category) filter.categoryId = query.category;
   if (query.store) filter.storeId = query.store;
   if (query.minPrice !== undefined || query.maxPrice !== undefined) {
@@ -82,11 +130,16 @@ export async function listProducts(query: ProductQuery): Promise<{
   if (query.isFeatured) filter.isFeatured = query.isFeatured === 'true';
   if (query.inStock) {
     const inStock = query.inStock === 'true';
-    filter.$expr = inStock ? { $gt: [{ $subtract: ['$stock', '$reservedStock'] }, 0] } : { $lte: [{ $subtract: ['$stock', '$reservedStock'] }, 0] };
+    filter.$expr = inStock ? { $gt: [{$subtract: ['$stock', '$reservedStock'] }, 0] } : { $lte: [{$subtract: ['$stock', '$reservedStock'] }, 0] };
   }
 
   const [products, total] = await Promise.all([
-    Product.find(filter).sort(getSort(query, ['price', 'name', 'createdAt', 'soldCount'], 'createdAt')).skip(skip).limit(limit),
+    Product.find(filter)
+      .populate('categoryId', 'name slug image')
+      .populate('storeId', 'name slug')
+      .sort(getSort(query, ['price', 'name', 'createdAt', 'soldCount'], 'createdAt'))
+      .skip(skip)
+      .limit(limit),
     Product.countDocuments(filter),
   ]);
   return {
@@ -95,9 +148,28 @@ export async function listProducts(query: ProductQuery): Promise<{
   };
 }
 
-export async function getProduct(productId: string): Promise<Record<string, unknown>> {
-  const product = await Product.findById(productId).lean();
+export async function getProduct(
+  productId: string,
+  role?: Role,
+  userId?: string,
+): Promise<Record<string, unknown>> {
+  const product = await Product.findById(productId)
+    .populate('categoryId', 'name slug image')
+    .populate('storeId', 'name slug')
+    .lean();
   if (!product) throw AppError.notFound('Product not found', 'PRODUCT_NOT_FOUND');
+
+  const isAdmin = role === ROLES.ADMIN;
+  const isManager = role === ROLES.STORE_MANAGER;
+  if (!isAdmin) {
+    if (product.approvalStatus !== PRODUCT_APPROVAL_STATUS.APPROVED || product.isActive === false) {
+      if (!isManager || !userId) throw AppError.notFound('Product not found', 'PRODUCT_NOT_FOUND');
+      const store = await Store.findById(product.storeId).lean();
+      if (!store || store.managerId.toString() !== userId) {
+        throw AppError.notFound('Product not found', 'PRODUCT_NOT_FOUND');
+      }
+    }
+  }
   return toPlainLean(product);
 }
 
@@ -106,8 +178,14 @@ export async function updateProduct(productId: string, input: Partial<ProductInp
   if (!product) throw AppError.notFound('Product not found', 'PRODUCT_NOT_FOUND');
   const store = await Store.findById(product.storeId);
   if (!store) throw AppError.notFound('Store not found', 'STORE_NOT_FOUND');
-  assertOwner(role, userId, store.managerId.toString());
+  assertOwner(role, userId, store.managerId.toString(), store.isActive !== false);
 
+  if (role !== ROLES.ADMIN && input.approvalStatus !== undefined) {
+    throw AppError.forbidden('Only an admin can change approval status', 'APPROVAL_FORBIDDEN');
+  }
+  if (role !== ROLES.ADMIN && input.isFeatured !== undefined) {
+    throw AppError.forbidden('Only an admin can feature products', 'FEATURE_FORBIDDEN');
+  }
   if (input.categoryId && !await Category.exists({ _id: input.categoryId })) {
     throw AppError.notFound('Category not found', 'CATEGORY_NOT_FOUND');
   }
@@ -127,12 +205,26 @@ export async function updateProduct(productId: string, input: Partial<ProductInp
   return toPlain(product);
 }
 
+export async function setProductApprovalStatus(
+  productId: string,
+  approvalStatus: ProductApprovalStatus,
+  role: Role,
+  userId: string,
+): Promise<Record<string, unknown>> {
+  if (role !== ROLES.ADMIN) throw AppError.forbidden('Only an admin can approve or reject products', 'APPROVAL_FORBIDDEN');
+  const updates: Partial<ProductInput> = { approvalStatus };
+  if (approvalStatus === PRODUCT_APPROVAL_STATUS.APPROVED) {
+    updates.isActive = true;
+  }
+  return updateProduct(productId, updates, role, userId);
+}
+
 export async function deleteProduct(productId: string, role: Role, userId: string): Promise<void> {
   const product = await Product.findById(productId);
   if (!product) throw AppError.notFound('Product not found', 'PRODUCT_NOT_FOUND');
   const store = await Store.findById(product.storeId);
   if (!store) throw AppError.notFound('Store not found', 'STORE_NOT_FOUND');
-  assertOwner(role, userId, store.managerId.toString());
+  assertOwner(role, userId, store.managerId.toString(), store.isActive !== false);
   await deleteImages(product.images.map((image) => image.publicId));
   await product.deleteOne();
 }
@@ -142,7 +234,7 @@ export async function attachProductImages(productId: string, assets: UploadedAss
   if (!product) throw AppError.notFound('Product not found', 'PRODUCT_NOT_FOUND');
   const store = await Store.findById(product.storeId);
   if (!store) throw AppError.notFound('Store not found', 'STORE_NOT_FOUND');
-  assertOwner(role, userId, store.managerId.toString());
+  assertOwner(role, userId, store.managerId.toString(), store.isActive !== false);
   product.images.push(...assets.map((asset) => ({ url: asset.url, publicId: asset.publicId })));
   await product.save();
   return toPlain(product);

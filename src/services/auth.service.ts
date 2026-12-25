@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import { OAuth2Client } from 'google-auth-library';
 import { fromNodeHeaders } from 'better-auth/node';
+import mongoose from 'mongoose';
 import type { IncomingHttpHeaders } from 'node:http';
 import env from '../config/env.js';
 import { getBetterAuth } from '../config/betterAuth.js';
@@ -27,11 +28,15 @@ export interface AuthResult {
 
 type AuthCallResult<T> = { response: T; headers: Headers };
 
+function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
 function sanitizeUser(user: UserDocument): Record<string, unknown> {
   return {
     id: user._id.toString(),
     name: user.name,
-    email: user.email,
+    email: normalizeEmail(user.email),
     role: user.role,
     phone: user.phone,
     avatar: user.avatar,
@@ -47,10 +52,10 @@ function sanitizeUser(user: UserDocument): Record<string, unknown> {
 
 function issueTokens(user: UserDocument): AuthTokens {
   const tokens: AuthTokens = {
-    accessToken: signAccessToken(user._id.toString(), user.email, user.role),
+    accessToken: signAccessToken(user._id.toString(), normalizeEmail(user.email), user.role),
     expiresIn: env.JWT_ACCESS_EXPIRES_IN,
   };
-  if (env.JWT_REFRESH_SECRET) tokens.refreshToken = signRefreshToken(user._id.toString(), user.email, user.role);
+  if (env.JWT_REFRESH_SECRET) tokens.refreshToken = signRefreshToken(user._id.toString(), normalizeEmail(user.email), user.role);
   return tokens;
 }
 
@@ -81,6 +86,26 @@ async function loadUser(userId: string): Promise<UserDocument> {
   return user;
 }
 
+/**
+ * Finds a user by trimmed lowercase email and repairs legacy records whose
+ * stored email contains accidental whitespace/newlines (a known cause of
+ * failed admin logins).
+ */
+async function findUserByNormalizedEmail(email: string): Promise<UserDocument | null> {
+  const normalized = normalizeEmail(email);
+  const exact = await User.findOne({ email: normalized }).select('+passwordHash +addresses');
+  if (exact) return exact;
+
+  const candidates = await User.find({ email: { $type: 'string' } }).select('+passwordHash +addresses');
+  const match = candidates.find((candidate) => normalizeEmail(candidate.email) === normalized);
+  if (!match) return null;
+  if (match.email !== normalized) {
+    await User.updateOne({ _id: match._id }, { $set: { email: normalized } });
+    match.email = normalized;
+  }
+  return match;
+}
+
 const PUBLIC_REGISTRATION_ROLES = new Set<Role>([ROLES.CUSTOMER, ROLES.STORE_MANAGER]);
 
 function resolvePublicRegistrationRole(role: unknown): Role {
@@ -96,11 +121,13 @@ export async function registerUser(input: {
   phone?: string;
   role?: Role;
 }): Promise<AuthResult> {
+  const email = normalizeEmail(input.email);
+  if (await findUserByNormalizedEmail(email)) throw AppError.conflict('Email is already registered', 'EMAIL_EXISTS');
   const role = resolvePublicRegistrationRole(input.role);
   const result = await getBetterAuth().api.signUpEmail({
     body: {
       name: input.name,
-      email: input.email,
+      email,
       password: input.password,
       phone: input.phone,
       role,
@@ -121,11 +148,17 @@ export async function registerUser(input: {
 }
 
 export async function loginUser(email: string, password: string): Promise<AuthResult> {
+  const normalizedEmail = normalizeEmail(email);
+  // Repair any legacy user record whose email contains stray whitespace/newlines
+  // before delegating to Better Auth, so admin accounts can sign in normally.
+  const existingUser = await findUserByNormalizedEmail(normalizedEmail);
+  if (existingUser && !existingUser.isActive) throw AppError.unauthorized('Account is inactive', 'ACCOUNT_INACTIVE');
+
   let result: AuthCallResult<{ token: string; user: { id: string } }> | undefined;
   let betterAuthError: unknown;
   try {
     result = await getBetterAuth().api.signInEmail({
-      body: { email, password },
+      body: { email: normalizedEmail, password },
       returnHeaders: true,
     }) as unknown as AuthCallResult<{ token: string; user: { id: string } }>;
   } catch (error) {
@@ -144,19 +177,23 @@ export async function loginUser(email: string, password: string): Promise<AuthRe
   }
 
   // Backward compatibility for accounts created before Better Auth was introduced.
-  const user = await User.findOne({ email }).select('+passwordHash +addresses');
-  if (!user || !user.isActive || !user.passwordHash) throw authError(betterAuthError);
-  if (!await bcrypt.compare(password, user.passwordHash)) throw authError(betterAuthError);
-  return { user: sanitizeUser(user), tokens: issueTokens(user) };
+  if (!existingUser || !existingUser.isActive || !existingUser.passwordHash) throw authError(betterAuthError);
+  if (!await bcrypt.compare(password, existingUser.passwordHash)) throw authError(betterAuthError);
+  return { user: sanitizeUser(existingUser), tokens: issueTokens(existingUser) };
 }
 
 export async function loginWithGoogle(idToken: string): Promise<AuthResult> {
+  const token = typeof idToken === 'string' ? idToken.trim() : '';
+  if (!token) {
+    throw AppError.badRequest('Google ID token is required', 'GOOGLE_ID_TOKEN_REQUIRED');
+  }
+
   if (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET) {
     try {
       const result = await getBetterAuth().api.signInSocial({
         body: {
           provider: 'google',
-          idToken: { token: idToken },
+          idToken: { token },
           callbackURL: env.CLIENT_URL.split(',')[0].trim(),
           disableRedirect: true,
         },
@@ -178,23 +215,30 @@ export async function loginWithGoogle(idToken: string): Promise<AuthResult> {
   }
 
   if (!googleClient) throw AppError.internal('Google OAuth is not configured', 'GOOGLE_OAUTH_NOT_CONFIGURED');
-  const ticket = await googleClient.verifyIdToken({ idToken, audience: env.GOOGLE_CLIENT_ID });
+  const ticket = await googleClient.verifyIdToken({ idToken: token, audience: env.GOOGLE_CLIENT_ID });
   const payload = ticket.getPayload();
   if (!payload?.email || !payload.email_verified) {
     throw AppError.unauthorized('Google account email is not verified', 'GOOGLE_EMAIL_UNVERIFIED');
   }
 
-  let user = await User.findOne({ $or: [{ googleId: payload.sub }, { email: payload.email.toLowerCase() }] }).select('+addresses');
+  const normalizedEmail = normalizeEmail(payload.email);
+  let user = await User.findOne({ googleId: payload.sub }).select('+addresses')
+    ?? await findUserByNormalizedEmail(normalizedEmail);
   if (!user) {
     user = await User.create({
-      name: payload.name ?? payload.email.split('@')[0],
-      email: payload.email.toLowerCase(),
+      name: payload.name ?? normalizedEmail.split('@')[0],
+      email: normalizedEmail,
       googleId: payload.sub,
       emailVerified: true,
       role: ROLES.CUSTOMER,
       avatar: { url: payload.picture ?? '' },
       image: payload.picture,
     });
+  } else if (!user.googleId) {
+    user.googleId = payload.sub;
+    user.emailVerified = true;
+    if (!user.image && payload.picture) user.image = payload.picture;
+    await user.save();
   } else if (user.googleId !== payload.sub) {
     throw AppError.conflict('Email is registered with another authentication method', 'EMAIL_CONFLICT');
   }
@@ -265,21 +309,22 @@ export async function deleteAddress(userId: string, addressId: string): Promise<
 }
 
 export async function createStoreManager(input: { name: string; email: string; password: string; phone?: string }): Promise<Record<string, unknown>> {
-  if (await User.exists({ email: input.email })) throw AppError.conflict('Email is already registered', 'EMAIL_EXISTS');
+  const email = normalizeEmail(input.email);
+  if (await findUserByNormalizedEmail(email)) throw AppError.conflict('Email is already registered', 'EMAIL_EXISTS');
   await getBetterAuth().api.signUpEmail({
     body: {
       name: input.name,
-      email: input.email,
+      email,
       password: input.password,
       phone: input.phone,
       role: ROLES.STORE_MANAGER,
     },
   });
   await User.updateOne(
-    { email: input.email.toLowerCase() },
+    { email },
     { $set: { role: ROLES.STORE_MANAGER, emailVerified: true, isActive: true } },
   );
-  const manager = await User.findOne({ email: input.email }).select('+addresses');
+  const manager = await User.findOne({ email }).select('+addresses');
   if (!manager) throw AppError.internal('Failed to load created store manager', 'MANAGER_LOAD_FAILED');
   return sanitizeUser(manager);
 }
@@ -289,7 +334,35 @@ export async function listUsers(): Promise<Record<string, unknown>[]> {
   return users.map((user) => ({ ...user, id: user._id.toString() }));
 }
 
-export async function updateUserByAdmin(userId: string, patch: { name?: string; isActive?: boolean; role?: Role }): Promise<Record<string, unknown>> {
+export async function updateUserByAdmin(
+  userId: string,
+  patch: { name?: string; isActive?: boolean; role?: Role },
+  actorUserId?: string,
+): Promise<Record<string, unknown>> {
+  const target = await User.findById(userId);
+  if (!target) throw AppError.notFound('User not found', 'USER_NOT_FOUND');
+
+  if (actorUserId && target._id.toString() === actorUserId) {
+    if (patch.isActive === false) throw AppError.badRequest('You cannot block your own admin account', 'CANNOT_BLOCK_SELF');
+    if (patch.role && patch.role !== target.role) throw AppError.badRequest('You cannot change your own role', 'CANNOT_CHANGE_OWN_ROLE');
+  }
+
+  const removingAdmin = target.role === ROLES.ADMIN && (patch.role ? patch.role !== ROLES.ADMIN : false);
+  const deactivatingAdmin = target.role === ROLES.ADMIN && patch.isActive === false;
+  if (removingAdmin || deactivatingAdmin) {
+    const otherAdmins = await User.countDocuments({ role: ROLES.ADMIN, isActive: true, _id: { $ne: target._id } });
+    if (otherAdmins === 0) throw AppError.badRequest('At least one active admin account is required', 'LAST_ADMIN_REQUIRED');
+  }
+
   await User.findByIdAndUpdate(userId, { $set: patch }, { new: true, runValidators: true });
+  if (patch.isActive === false && mongoose.connection.db) {
+    // Invalidate existing Better Auth sessions immediately when blocking a user.
+    // Better Auth stores userId as an ObjectId, so match both ObjectId and string forms.
+    const sessionFilter: Record<string, unknown>[] = [{ userId }];
+    if (mongoose.Types.ObjectId.isValid(userId)) {
+      sessionFilter.push({ userId: new mongoose.Types.ObjectId(userId) });
+    }
+    await mongoose.connection.db.collection('sessions').deleteMany({ $or: sessionFilter });
+  }
   return sanitizeUser(await loadUser(userId));
 }

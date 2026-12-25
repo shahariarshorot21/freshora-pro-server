@@ -1,4 +1,5 @@
 import { Schema, model, type HydratedDocument } from 'mongoose';
+import { PRODUCT_APPROVAL_STATUS } from '../constants/index.js';
 import type { IProduct } from '../interfaces/catalog.interface.js';
 
 const imageSchema = new Schema(
@@ -23,6 +24,13 @@ const productSchema = new Schema<IProduct>(
     lowStockThreshold: { type: Number, default: 5, min: 0 },
     isActive: { type: Boolean, default: true },
     isFeatured: { type: Boolean, default: false },
+    approvalStatus: {
+      type: String,
+      enum: Object.values(PRODUCT_APPROVAL_STATUS),
+      default: PRODUCT_APPROVAL_STATUS.APPROVED,
+      required: true,
+      index: true,
+    },
     ratingAverage: { type: Number, default: 0, min: 0, max: 5 },
     ratingCount: { type: Number, default: 0, min: 0 },
     soldCount: { type: Number, default: 0, min: 0 },
@@ -31,7 +39,7 @@ const productSchema = new Schema<IProduct>(
 );
 
 productSchema.index({ name: 'text', description: 'text', sku: 'text' });
-productSchema.index({ storeId: 1, categoryId: 1, isActive: 1 });
+productSchema.index({ storeId: 1, categoryId: 1, isActive: 1, approvalStatus: 1 });
 productSchema.index({ price: 1 });
 
 export type ProductDocument = HydratedDocument<IProduct>;

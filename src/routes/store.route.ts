@@ -17,6 +17,7 @@ import {
 const router = Router();
 
 router.get('/', validate(listStoresSchema), catchAsync(controller.list));
+router.get('/my', authenticate, requireActiveUser, authorize(ROLES.ADMIN, ROLES.STORE_MANAGER), catchAsync(controller.getMine));
 router.get('/:storeId', validate(storeIdParam), catchAsync(controller.getById));
 
 router.use(authenticate, requireActiveUser);

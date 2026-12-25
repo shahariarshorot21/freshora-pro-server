@@ -19,6 +19,7 @@ const transactionSchema = new Schema<ITransaction>(
   { timestamps: true },
 );
 
+transactionSchema.index({ orderId: 1, provider: 1 }, { unique: true });
 transactionSchema.index({ provider: 1, providerTransactionId: 1 }, { unique: true, sparse: true });
 export type TransactionDocument = HydratedDocument<ITransaction>;
 export const Transaction = model<ITransaction>('Transaction', transactionSchema);

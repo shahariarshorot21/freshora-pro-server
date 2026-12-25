@@ -1,4 +1,4 @@
-import { Router } from 'express';
+﻿import { Router } from 'express';
 import { catchAsync } from '../utils/catchAsync.js';
 import { authenticate, authorize, requireActiveUser } from '../middlewares/auth.js';
 import { validate } from '../middlewares/validate.js';
@@ -19,16 +19,16 @@ const router = Router();
 
 router.use(authenticate, requireActiveUser);
 
-router.get('/cart', catchAsync(controller.getCart));
-router.delete('/cart', catchAsync(controller.clearCart));
-router.post('/cart/items', validate(addToCartSchema), catchAsync(controller.addToCart));
-router.patch('/cart/items/:productId', validate(updateCartItemSchema), catchAsync(controller.updateCartItem));
-router.post('/cart/items/:productId/increment', validate(cartQuantityDeltaSchema), catchAsync(controller.incrementCartItem));
-router.post('/cart/items/:productId/decrement', validate(cartQuantityDeltaSchema), catchAsync(controller.decrementCartItem));
-router.delete('/cart/items/:productId', catchAsync(controller.removeCartItem));
-router.post('/checkout', validate(checkoutSchema), catchAsync(controller.checkout));
+router.get('/cart', authorize(ROLES.CUSTOMER), catchAsync(controller.getCart));
+router.delete('/cart', authorize(ROLES.CUSTOMER), catchAsync(controller.clearCart));
+router.post('/cart/items', authorize(ROLES.CUSTOMER), validate(addToCartSchema), catchAsync(controller.addToCart));
+router.patch('/cart/items/:productId', authorize(ROLES.CUSTOMER), validate(updateCartItemSchema), catchAsync(controller.updateCartItem));
+router.post('/cart/items/:productId/increment', authorize(ROLES.CUSTOMER), validate(cartQuantityDeltaSchema), catchAsync(controller.incrementCartItem));
+router.post('/cart/items/:productId/decrement', authorize(ROLES.CUSTOMER), validate(cartQuantityDeltaSchema), catchAsync(controller.decrementCartItem));
+router.delete('/cart/items/:productId', authorize(ROLES.CUSTOMER), catchAsync(controller.removeCartItem));
+router.post('/checkout', authorize(ROLES.CUSTOMER), validate(checkoutSchema), catchAsync(controller.checkout));
 
-router.get('/', validate(orderQuerySchema), catchAsync(controller.listOrders));
+router.get('/', catchAsync(controller.listOrders));
 router.get('/:orderId', validate(orderIdParam), catchAsync(controller.getOrder));
 router.post('/:orderId/cancel', validate(cancelOrderSchema), catchAsync(controller.cancelOrder));
 router.patch('/:orderId/status', authorize(ROLES.ADMIN, ROLES.STORE_MANAGER), validate(updateOrderStatusSchema), catchAsync(controller.updateStatus));
