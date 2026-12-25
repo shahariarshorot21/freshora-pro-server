@@ -1,7 +1,8 @@
+
 {
   "name": "freshora-pro-server",
   "version": "1.0.0",
-  "description": "",
+  "description": "FresHora Backend API",
   "main": "dist/server.js",
   "type": "module",
   "scripts": {
@@ -41,6 +42,7 @@
     "@types/multer": "^2.3.0",
     "@types/node": "^26.6.12",
     "@types/supertest": "^7.2.1",
+    "@vercel/node": "^5.5.25",
     "nodemon": "^3.1.14",
     "supertest": "^7.3.2",
     "tsx": "^4.23.16",
