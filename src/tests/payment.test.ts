@@ -43,7 +43,7 @@ describe('payment callback security', () => {
     expect(providers.status).toBe(200);
     expect(Array.isArray(providers.body.data.providers)).toBe(true);
     for (const provider of providers.body.data.providers) {
-      expect(['stripe', 'sslcommerz']).toContain(provider);
+      expect(['cod', 'stripe', 'sslcommerz']).toContain(provider);
     }
     expect(JSON.stringify(providers.body)).not.toMatch(/sk_(test|live)_|store_passwd/i);
 

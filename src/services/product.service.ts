@@ -35,8 +35,13 @@ export interface ProductQuery extends PaginationOptions {
   maxPrice?: number;
   isFeatured?: string;
   inStock?: string;
+  onSale?: string;
   approvalStatus?: string;
   scope?: string;
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function assertOwner(role: Role, userId: string, managerId: string, storeActive = true): void {
@@ -118,7 +123,20 @@ export async function listProducts(
   }
 
   if (query.approvalStatus) filter.approvalStatus = query.approvalStatus;
-  if (query.search) filter.$text = {$search: query.search };
+  if (query.search?.trim()) {
+    const regex = new RegExp(escapeRegex(query.search.trim()), 'i');
+    const [categories, stores] = await Promise.all([
+      Category.find({ name: regex }).select('_id').lean(),
+      Store.find({ name: regex }).select('_id').lean(),
+    ]);
+    filter.$or = [
+      { name: regex },
+      { description: regex },
+      { sku: regex },
+      { categoryId: { $in: categories.map((item) => item._id) } },
+      { storeId: { $in: stores.map((item) => item._id) } },
+    ];
+  }
   if (query.category) filter.categoryId = query.category;
   if (query.store) filter.storeId = query.store;
   if (query.minPrice !== undefined || query.maxPrice !== undefined) {
@@ -128,9 +146,21 @@ export async function listProducts(
     };
   }
   if (query.isFeatured) filter.isFeatured = query.isFeatured === 'true';
+  if (query.onSale === 'true') {
+    filter.$expr = { $gt: ['$compareAtPrice', '$price'] };
+  }
   if (query.inStock) {
     const inStock = query.inStock === 'true';
-    filter.$expr = inStock ? { $gt: [{$subtract: ['$stock', '$reservedStock'] }, 0] } : { $lte: [{$subtract: ['$stock', '$reservedStock'] }, 0] };
+    const stockExpr = inStock
+      ? { $gt: [{ $subtract: ['$stock', '$reservedStock'] }, 0] }
+      : { $lte: [{ $subtract: ['$stock', '$reservedStock'] }, 0] };
+    // Preserve an existing onSale $expr by combining with $and.
+    if (filter.$expr) {
+      filter.$and = [{ $expr: filter.$expr }, { $expr: stockExpr }];
+      delete filter.$expr;
+    } else {
+      filter.$expr = stockExpr;
+    }
   }
 
   const [products, total] = await Promise.all([

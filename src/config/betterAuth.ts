@@ -31,12 +31,32 @@ function createAuth(client: MongoClient) {
           },
         }
       : undefined,
+    databaseHooks: {
+      user: {
+        create: {
+          before: async (user) => ({
+            data: {
+              ...user,
+              role: ROLES.CUSTOMER,
+              isActive: true,
+            },
+          }),
+        },
+        update: {
+          // Never allow Better Auth's public update endpoint to change privileged fields.
+          before: async (user) => {
+            const { role: _role, isActive: _isActive, ...safe } = user;
+            return { data: safe };
+          },
+        },
+      },
+    },
     user: {
       additionalFields: {
         role: {
           type: 'string',
           required: false,
-          input: true,
+          input: false,
           returned: true,
           defaultValue: ROLES.CUSTOMER,
         },

@@ -1,5 +1,6 @@
 ﻿import type { Request, Response } from 'express';
 import * as authService from '../services/auth.service.js';
+import * as passwordResetService from '../services/passwordReset.service.js';
 import { sendResponse } from '../utils/sendResponse.js';
 import { AppError } from '../errors/AppError.js';
 
@@ -43,6 +44,20 @@ export async function logout(req: Request, res: Response): Promise<void> {
 export async function refresh(req: Request, res: Response): Promise<void> {
   const result = await authService.rotateRefreshToken(req.body.refreshToken);
   sendResponse(res, { statusCode: 200, message: 'Tokens refreshed', data: result });
+}
+
+export async function forgotPassword(req: Request, res: Response): Promise<void> {
+  const result = await passwordResetService.requestPasswordReset(req.body.email);
+  sendResponse(res, {
+    statusCode: 200,
+    message: result.message,
+    data: result.devResetUrl ? { devResetUrl: result.devResetUrl } : null,
+  });
+}
+
+export async function resetPassword(req: Request, res: Response): Promise<void> {
+  const result = await passwordResetService.resetPassword(req.body.token, req.body.password);
+  sendResponse(res, { statusCode: 200, message: result.message, data: { success: true } });
 }
 
 export async function getProfile(req: Request, res: Response): Promise<void> {

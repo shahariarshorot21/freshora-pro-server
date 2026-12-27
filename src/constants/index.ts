@@ -39,6 +39,7 @@ export const PAYMENT_STATUS = {
 export type PaymentStatus = (typeof PAYMENT_STATUS)[keyof typeof PAYMENT_STATUS];
 
 export const PAYMENT_PROVIDERS = {
+  COD: 'cod',
   STRIPE: 'stripe',
   SSLCOMMERZ: 'sslcommerz',
 } as const;

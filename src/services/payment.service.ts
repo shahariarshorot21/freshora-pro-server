@@ -277,7 +277,8 @@ async function managerStoreIds(userId: string): Promise<string[]> {
 }
 
 export function configuredPaymentProviders(): string[] {
-  const providers: string[] = [];
+  // Cash on delivery is always supported and requires no gateway credentials.
+  const providers: string[] = ['cod'];
   if (env.stripeConfigured) providers.push('stripe');
   if (env.sslCommerzConfigured) providers.push('sslcommerz');
   return providers;

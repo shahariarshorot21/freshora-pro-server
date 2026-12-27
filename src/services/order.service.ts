@@ -148,6 +148,7 @@ export async function checkout(userId: string, input: CheckoutInput): Promise<{
       userId: order.userId,
       orderId: order._id,
       provider,
+      providerTransactionId: payment.sessionId ?? payment.reference,
       checkoutSessionId: payment.sessionId,
       amount: order.total,
       currency: order.currency,
@@ -157,6 +158,7 @@ export async function checkout(userId: string, input: CheckoutInput): Promise<{
       userId: order.userId,
       orderId: order._id,
       provider,
+      providerTransactionId: payment.sessionId ?? payment.reference,
       checkoutSessionId: payment.sessionId,
       amount: order.total,
       currency: order.currency,
@@ -260,6 +262,13 @@ export async function cancelOrder(orderId: string, userId: string, role: string,
     if (order.paymentStatus !== PAYMENT_STATUS.PAID) order.paymentStatus = PAYMENT_STATUS.CANCELLED;
     await order.save({ session });
   });
+  if (order.paymentStatus !== PAYMENT_STATUS.PAID) {
+    const cancelFields = { status: PAYMENT_STATUS.CANCELLED, failureReason: reason || 'Order cancelled' };
+    await Promise.all([
+      Transaction.updateMany({ orderId: order._id, status: { $ne: PAYMENT_STATUS.PAID } }, { $set: cancelFields }),
+      Payment.updateMany({ orderId: order._id, status: { $ne: PAYMENT_STATUS.PAID } }, { $set: cancelFields }),
+    ]);
+  }
   return toPlain(order);
 }
 
@@ -270,7 +279,8 @@ export async function updateOrderStatus(orderId: string, status: string, userId:
   if (order.status === ORDER_STATUS.CANCELLED || order.status === ORDER_STATUS.DELIVERED) {
     throw AppError.conflict('Finalized orders cannot change status', 'ORDER_FINALIZED');
   }
-  if (order.paymentStatus !== PAYMENT_STATUS.PAID && order.paymentProvider !== undefined) {
+  const isCod = order.paymentProvider === PAYMENT_PROVIDERS.COD;
+  if (order.paymentStatus !== PAYMENT_STATUS.PAID && !isCod) {
     throw AppError.conflict('Payment must be completed before fulfillment', 'PAYMENT_PENDING');
   }
 
@@ -284,10 +294,26 @@ export async function updateOrderStatus(orderId: string, status: string, userId:
         );
       }
       order.deliveredAt = new Date();
+      // Cash is collected at the door, so COD payment becomes paid upon delivery.
+      if (isCod && order.paymentStatus !== PAYMENT_STATUS.PAID) {
+        order.paymentStatus = PAYMENT_STATUS.PAID;
+        order.paymentReference = order.paymentReference || `cod_cash_${order._id.toString()}`;
+      }
     }
     order.status = status;
     await order.save({ session });
   });
+  if (isCod && status === ORDER_STATUS.DELIVERED) {
+    const paidFields = {
+      status: PAYMENT_STATUS.PAID,
+      verifiedAt: new Date(),
+      providerTransactionId: order.paymentReference,
+    };
+    await Promise.all([
+      Transaction.updateMany({ orderId: order._id, status: { $ne: PAYMENT_STATUS.PAID } }, { $set: paidFields }),
+      Payment.updateMany({ orderId: order._id, status: { $ne: PAYMENT_STATUS.PAID } }, { $set: paidFields }),
+    ]);
+  }
   return toPlain(order);
 }
 

@@ -28,6 +28,8 @@ function isProviderConfigured(provider: PaymentProvider): boolean {
 }
 
 export function getPaymentProvider(requested: PaymentProvider): PaymentProvider {
+  // Cash on delivery never requires external gateway credentials.
+  if (requested === PAYMENT_PROVIDERS.COD) return PAYMENT_PROVIDERS.COD;
   if (requested === PAYMENT_PROVIDERS.STRIPE && !env.stripeConfigured && !env.mockPaymentEnabled) {
     throw AppError.badRequest('Stripe payments are unavailable', 'STRIPE_UNAVAILABLE');
   }
@@ -46,6 +48,15 @@ export interface PaymentInitiation {
 
 export async function initiatePayment(order: IOrder, provider: PaymentProvider): Promise<PaymentInitiation> {
   const clientBaseUrl = env.CLIENT_URL.split(',')[0].trim();
+
+  if (provider === PAYMENT_PROVIDERS.COD) {
+    const reference = `cod_${order._id.toString()}`;
+    return {
+      checkoutUrl: `${clientBaseUrl}/dashboard/customer/orders`,
+      reference,
+      provider,
+    };
+  }
 
   if (!isProviderConfigured(provider) && env.mockPaymentEnabled) {
     const sessionId = `mock_${provider}_${order._id.toString()}`;

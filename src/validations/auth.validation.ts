@@ -25,6 +25,17 @@ export const refreshSchema = z.object({
   body: z.object({ refreshToken: z.string().min(10) }),
 });
 
+export const forgotPasswordSchema = z.object({
+  body: z.object({ email: z.email().toLowerCase().trim() }),
+});
+
+export const resetPasswordSchema = z.object({
+  body: z.object({
+    token: z.string().min(1),
+    password: z.string().min(8).max(128),
+  }),
+});
+
 export const googleSchema = z.object({
   body: z.object({ idToken: z.string().min(10) }),
 });

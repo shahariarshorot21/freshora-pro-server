@@ -130,7 +130,6 @@ export async function registerUser(input: {
       email,
       password: input.password,
       phone: input.phone,
-      role,
     },
     returnHeaders: true,
   }) as unknown as AuthCallResult<{ token: string | null; user: { id: string } }>;
@@ -317,7 +316,6 @@ export async function createStoreManager(input: { name: string; email: string; p
       email,
       password: input.password,
       phone: input.phone,
-      role: ROLES.STORE_MANAGER,
     },
   });
   await User.updateOne(
@@ -355,14 +353,18 @@ export async function updateUserByAdmin(
   }
 
   await User.findByIdAndUpdate(userId, { $set: patch }, { new: true, runValidators: true });
-  if (patch.isActive === false && mongoose.connection.db) {
-    // Invalidate existing Better Auth sessions immediately when blocking a user.
-    // Better Auth stores userId as an ObjectId, so match both ObjectId and string forms.
-    const sessionFilter: Record<string, unknown>[] = [{ userId }];
-    if (mongoose.Types.ObjectId.isValid(userId)) {
-      sessionFilter.push({ userId: new mongoose.Types.ObjectId(userId) });
-    }
-    await mongoose.connection.db.collection('sessions').deleteMany({ $or: sessionFilter });
+  if (patch.isActive === false) {
+    await invalidateUserSessions(userId);
   }
   return sanitizeUser(await loadUser(userId));
+}
+
+export async function invalidateUserSessions(userId: string): Promise<void> {
+  if (!mongoose.connection.db) return;
+  // Better Auth stores userId as an ObjectId, so match both ObjectId and string forms.
+  const sessionFilter: Record<string, unknown>[] = [{ userId }];
+  if (mongoose.Types.ObjectId.isValid(userId)) {
+    sessionFilter.push({ userId: new mongoose.Types.ObjectId(userId) });
+  }
+  await mongoose.connection.db.collection('sessions').deleteMany({ $or: sessionFilter });
 }

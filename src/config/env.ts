@@ -42,6 +42,10 @@ const envSchema = z.object({
   ALLOW_MOCK_PAYMENT: z.enum(['true', 'false']).default('false'),
   GEMINI_API_KEY: z.string().optional(),
   GEMINI_MODEL: z.string().default('gemini-2.0-flash'),
+  AI_DAILY_REQUEST_LIMIT: z.coerce.number().int().positive().default(30),
+  MAIL_API_URL: z.string().url().optional(),
+  MAIL_API_KEY: z.string().optional(),
+  MAIL_FROM: z.string().optional(),
   CLIENT_URL: urlListSchema.default('http://localhost:3000'),
   SERVER_URL: z.string().url().optional(),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(900000),
@@ -79,4 +83,5 @@ export default {
   mockPaymentEnabled: env.NODE_ENV !== 'production' && env.ALLOW_MOCK_PAYMENT === 'true',
   googleOAuthConfigured: Boolean(env.GOOGLE_CLIENT_ID),
   geminiConfigured: Boolean(env.GEMINI_API_KEY),
+  mailConfigured: Boolean(env.MAIL_API_KEY && env.MAIL_FROM),
 };

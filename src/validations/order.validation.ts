@@ -23,7 +23,7 @@ export const checkoutSchema = z.object({
     deliveryAddress: addressSchema,
     contactPhone: z.string().trim().min(7).max(20).optional(),
     note: z.string().trim().max(500).optional(),
-    paymentProvider: z.enum(['stripe', 'sslcommerz']),
+    paymentProvider: z.enum(['cod', 'stripe', 'sslcommerz']),
     productIds: z.array(objectId).min(1).max(100).optional(),
   }),
 });

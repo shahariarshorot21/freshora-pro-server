@@ -62,6 +62,7 @@ export const productQuerySchema = z.object({
     maxPrice: z.coerce.number().nonnegative().optional(),
     isFeatured: z.enum(['true', 'false']).optional(),
     inStock: z.enum(['true', 'false']).optional(),
+    onSale: z.enum(['true', 'false']).optional(),
     approvalStatus: z.enum(['pending', 'approved', 'rejected']).optional(),
     scope: z.enum(['all', 'store']).optional(),
   }),

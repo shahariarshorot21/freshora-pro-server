@@ -8,10 +8,12 @@ import {
   addAddressSchema,
   adminUpdateUserSchema,
   createManagerSchema,
+  forgotPasswordSchema,
   googleSchema,
   loginSchema,
   refreshSchema,
   registerSchema,
+  resetPasswordSchema,
   updateAddressSchema,
   updateProfileSchema,
 } from '../validations/auth.validation.js';
@@ -22,6 +24,8 @@ router.post('/register', validate(registerSchema), catchAsync(controller.registe
 router.post('/login', validate(loginSchema), catchAsync(controller.login));
 router.post('/google', validate(googleSchema), catchAsync(controller.googleLogin));
 router.post('/refresh', validate(refreshSchema), catchAsync(controller.refresh));
+router.post('/forgot-password', validate(forgotPasswordSchema), catchAsync(controller.forgotPassword));
+router.post('/reset-password', validate(resetPasswordSchema), catchAsync(controller.resetPassword));
 
 router.use(authenticate, requireActiveUser);
 router.post('/logout', catchAsync(controller.logout));

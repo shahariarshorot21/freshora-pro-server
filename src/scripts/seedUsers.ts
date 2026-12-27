@@ -35,7 +35,6 @@ async function upsertAdmin() {
           email: ADMIN_USER.email,
           password: ADMIN_USER.password,
           phone: ADMIN_USER.phone,
-          role: ROLES.ADMIN,
         },
       });
     } catch {
