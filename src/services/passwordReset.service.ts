@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
-import { Types } from 'mongoose';
+import { hashPassword } from 'better-auth/crypto';
+import mongoose, { Types } from 'mongoose';
 import env from '../config/env.js';
 import { AppError } from '../errors/AppError.js';
 import { PasswordResetToken } from '../models/PasswordResetToken.js';
@@ -89,13 +90,30 @@ export async function resetPassword(token: string, password: string): Promise<{ 
   );
   if (claimed.modifiedCount === 0) throw AppError.badRequest('Invalid or expired reset link', 'INVALID_RESET_TOKEN');
 
-  const passwordHash = await bcrypt.hash(password, env.BCRYPT_SALT_ROUNDS);
+  const [passwordHash, betterAuthPassword] = await Promise.all([
+    bcrypt.hash(password, env.BCRYPT_SALT_ROUNDS),
+    hashPassword(password),
+  ]);
   const updated = await User.findByIdAndUpdate(
     record.userId,
     { $set: { passwordHash }, $unset: { refreshTokenHash: '' } },
     { new: true },
   );
   if (!updated) throw AppError.notFound('Account not found', 'USER_NOT_FOUND');
+
+  // Better Auth authenticates credential accounts against its own `accounts` collection.
+  // Updating both stores prevents the previous password from remaining valid.
+  if (mongoose.connection.db) {
+    const userId = String(record.userId);
+    const userFilter: Record<string, unknown>[] = [{ userId }];
+    if (mongoose.Types.ObjectId.isValid(userId)) {
+      userFilter.push({ userId: new mongoose.Types.ObjectId(userId) });
+    }
+    await mongoose.connection.db.collection('accounts').updateMany(
+      { providerId: 'credential', $or: userFilter },
+      { $set: { password: betterAuthPassword, updatedAt: new Date() } },
+    );
+  }
 
   await invalidateUserSessions(String(record.userId));
   return { message: 'Password updated. You can now sign in with your new password.' };
