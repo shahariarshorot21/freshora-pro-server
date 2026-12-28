@@ -46,7 +46,7 @@ const envSchema = z.object({
   MAIL_API_URL: z.string().url().optional(),
   MAIL_API_KEY: z.string().optional(),
   MAIL_FROM: z.string().optional(),
-  CLIENT_URL: urlListSchema.default('http://localhost:3000'),
+  CLIENT_URL: urlListSchema.default(`${process.env.CLIENT_URL}`),
   SERVER_URL: z.string().url().optional(),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(900000),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(100),
