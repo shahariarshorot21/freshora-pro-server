@@ -1,6 +1,8 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
+import dotenv from 'dotenv'
+dotenv.config()
 import { rateLimit } from 'express-rate-limit';
 import { toNodeHandler } from 'better-auth/node';
 import env from './config/env.js';
@@ -11,11 +13,11 @@ import { globalErrorHandler, notFoundHandler } from './middlewares/globalErrorHa
 import { sendResponse } from './utils/sendResponse.js';
 
 const app = express();
-
+const clienturl =  process.env.CLIENT_URL as string
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(helmet());
-app.use(cors({ origin: env.CLIENT_URL.split(',').map((url) => url.trim()), credentials: true }));
+app.use(cors({ origin: clienturl.split(',').map((url) => url.trim()), credentials: true }));
 app.use(
   rateLimit({
     windowMs: env.RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000,
