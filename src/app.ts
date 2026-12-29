@@ -14,10 +14,17 @@ import { sendResponse } from './utils/sendResponse.js';
 
 const app = express();
 const clienturl =  process.env.CLIENT_URL as string
+const localOrigins = env.isProduction
+  ? []
+  : ['http://localhost:3000', 'http://127.0.0.1:3000'];
+const allowedOrigins = [
+  ...clienturl.split(',').map((url) => url.trim()),
+  ...localOrigins,
+];
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(helmet());
-app.use(cors({ origin: clienturl.split(',').map((url) => url.trim()), credentials: true }));
+app.use(cors({ origin: allowedOrigins, credentials: true }));
 app.use(
   rateLimit({
     windowMs: env.RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000,

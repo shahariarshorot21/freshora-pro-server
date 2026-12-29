@@ -6,7 +6,14 @@ import { ROLES } from '../constants/index.js';
 
 function createAuth(client: MongoClient) {
   const baseUrl = env.betterAuthUrl.replace(/\/+$/, '');
-  const origins = [...env.CLIENT_URL.split(',').map((url) => url.trim()), baseUrl];
+  const localOrigins = env.isProduction
+    ? []
+    : ['http://localhost:3000', 'http://127.0.0.1:3000'];
+  const origins = [
+    ...env.CLIENT_URL.split(',').map((url) => url.trim()),
+    baseUrl,
+    ...localOrigins,
+  ];
 
   return betterAuth({
     appName: 'FresHora',
