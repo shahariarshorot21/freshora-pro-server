@@ -1,6 +1,6 @@
 import type { Request, Response } from 'express';
 import { AppError } from '../errors/AppError.js';
-import type { Role } from '../constants/index.js';
+import { ROLES, type Role } from '../constants/index.js';
 import { uploadImages } from '../utils/cloudinary.js';
 import * as service from '../services/product.service.js';
 import { sendResponse } from '../utils/sendResponse.js';
@@ -16,6 +16,13 @@ export async function create(req: Request, res: Response): Promise<void> {
 }
 
 export async function list(req: Request, res: Response): Promise<void> {
+  // Authenticated scopes must never silently fall back to the public approved-only list.
+  if (req.query.scope === 'store') {
+    if (!req.user) throw AppError.unauthorized('Authentication required', 'NO_TOKEN');
+    if (req.user.role !== ROLES.ADMIN && req.user.role !== ROLES.STORE_MANAGER) {
+      throw AppError.forbidden('You can only access your own store products', 'PRODUCT_ACCESS_DENIED');
+    }
+  }
   const result = await service.listProducts(req.query, req.user?.role, req.user?.userId);
   sendResponse(res, { statusCode: 200, message: 'Products retrieved', data: result.products, meta: result.meta });
 }

@@ -86,6 +86,12 @@ export async function updateStore(
   if (!store) throw AppError.notFound('Store not found', 'STORE_NOT_FOUND');
   assertManagerAccess(role, userId, store.managerId.toString());
 
+  if (role !== ROLES.ADMIN) {
+    delete input.managerId;
+    delete input.isActive;
+    delete input.isApproved;
+  }
+
   if (input.slug || input.name) {
     const candidate = createSlug(input.slug ?? input.name ?? store.name);
     if (candidate !== store.slug && await Store.exists({ slug: candidate, _id: { $ne: store._id } })) {

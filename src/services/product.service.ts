@@ -216,6 +216,11 @@ export async function updateProduct(productId: string, input: Partial<ProductInp
   if (role !== ROLES.ADMIN && input.isFeatured !== undefined) {
     throw AppError.forbidden('Only an admin can feature products', 'FEATURE_FORBIDDEN');
   }
+  if (input.storeId && input.storeId !== product.storeId.toString()) {
+    const targetStore = await Store.findById(input.storeId);
+    if (!targetStore) throw AppError.notFound('Store not found', 'STORE_NOT_FOUND');
+    assertOwner(role, userId, targetStore.managerId.toString(), targetStore.isActive !== false);
+  }
   if (input.categoryId && !await Category.exists({ _id: input.categoryId })) {
     throw AppError.notFound('Category not found', 'CATEGORY_NOT_FOUND');
   }
@@ -230,7 +235,13 @@ export async function updateProduct(productId: string, input: Partial<ProductInp
     product.slug = slug;
   }
   Object.assign(product, input);
-  if (input.imageUrls) product.images = input.imageUrls.map((url) => ({ url }));
+  if (input.imageUrls) {
+    const existing = product.images as { url: string; publicId?: string }[];
+    product.images = input.imageUrls.map((url) => ({
+      url,
+      publicId: existing.find((image) => image.url === url)?.publicId,
+    }));
+  }
   await product.save();
   return toPlain(product);
 }
